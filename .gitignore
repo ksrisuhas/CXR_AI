@@ -78,3 +78,9 @@ desktop.ini
 *.log
 *.tmp
 *.bak
+*.dump
+*.backup
+*.sql.gz
+Backend/semantic_search_engine/data/
+local_documents/
+evaluation-results/

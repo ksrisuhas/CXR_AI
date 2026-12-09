@@ -1,5 +1,6 @@
 sqlalchemy
 pypdf
+python-docx
 pgvector
 psycopg2-binary
 sentence-transformers
