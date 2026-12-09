@@ -45,6 +45,14 @@
 - Added an offline retrieval metric calculator for Precision@K, Recall@K, and MRR plus a synthetic qrels template. The synthetic IDs are placeholders, not evaluation results.
 - Updated the root README with Windows setup, dry-run ingestion, explicit migration safety, API compatibility, evaluation, and verification limits.
 
+### Changed files by area
+
+- Document extraction, hashing, chunking, registry, migration, and ingestion: `Backend/semantic_search_engine/app/{document_loader.py,document_metadata.py,chunker.py,models.py,migrate_documents.py,ingest.py,embedder.py,database.py,inspect_database.py}`; synthetic samples under `Backend/semantic_search_engine/test_data/`; semantic engine requirements and root Python manifests/lock.
+- API, retrieval, and RAG: `Backend/main.py`, `Backend/models/{searchQuery.py,response.py}`, `Backend/semantic_search_engine/app/{api.py,search.py}`, `Backend/rag_response_engine/rag/{llm_service.py,prompt_builder.py,rag_pipeline.py,retrieval.py}`.
+- Unity: `Unity/Assets/Editor/KnowledgeAssistantWindow.cs` and `Unity/Assets/Editor/KnowledgeSearchWindow.cs`.
+- Tests: document extraction/metadata/ingestion/migration/semantic search, API search, RAG grounding/retrieval, and `scripts/test_evaluate_retrieval.py`.
+- Evaluation and operator docs: `scripts/evaluate_retrieval.py`, `scripts/evaluation/`, `README.md`, and this status file.
+
 ## Tests and checks run
 
 All commands below used `D:\CXR_AI\.venv\Scripts\python.exe`.
@@ -62,6 +70,13 @@ All commands below used `D:\CXR_AI\.venv\Scripts\python.exe`.
 | `unity projects verify D:\CXR_AI\Unity --expect-editor 2022.3.62f3 --json` | PASS, 74 files scanned; 0 errors and 0 warnings |
 | `unity editors path 2022.3.62f3 --json` | BLOCKED: matching Editor version is not installed; no C# compilation or Unity UI test claimed |
 | Read-only `inspect_database.py` against configured shared server | PASS after approved read-only network access; current user/database/schema are `postgres`/`postgres`/`public`; counts are 51 `knowledge_base`, 305 `knowledge_chunks`; no `documents` table or provenance columns. No migration or write was attempted. |
+
+### Failures and blockers observed
+
+- An initial sandboxed read-only database connection was denied by local network policy. Approved read-only access then succeeded and confirmed the current counts above; no write was attempted.
+- `uv lock --offline` first failed because required registry metadata was not cached. With approval, `uv lock` resolved the lock using the project interpreter; it changed `uv.lock` only and installed no packages. `uv lock --check --offline` then passed.
+- The raw Editor flags were rejected because `unity.exe` here is a CLI wrapper, not the Editor binary. The supported project integrity check passed. The CLI confirms Unity 2022.3.62f3 is not installed, so editor compilation/UI testing remains blocked.
+- The synthetic corrupt PDF and empty TXT cases correctly reported per-file failures in a dry run; valid files continued to process. The final test suite has no failing tests.
 
 The current live counts match the handover checkpoint. Counts alone do not prove row-by-row content preservation, so no migration should proceed without a verified backup and approved change window.
 
@@ -99,10 +114,10 @@ The current live counts match the handover checkpoint. Counts alone do not prove
 3. Before any later shared-database change, obtain an administrator-verified backup and approved change window; repeat read-only inspection immediately before migration. Do not migrate or ingest the shared server without explicit authorization.
 4. Test migration and writes in a separately configured disposable PostgreSQL/pgvector database. Do not substitute the shared URL.
 5. Install/use the matching Unity Editor only when available, then compile and manually verify both windows against a local isolated backend and locally available Ollama.
-6. Create local commits for verified milestones. Ask before any GitHub remote change; do not push without that approval.
+6. Completed: create local commits for verified milestones. Ask before any GitHub remote change; do not push without that approval.
 
 ## Change log
 
 | Date | Change |
 | --- | --- |
-| 2026-12-09 | Began from existing uncommitted extraction/hash checkpoint, implemented migration/ingestion/retrieval/UI/evaluation changes, and confirmed shared DB state read-only. |
+| 2026-12-09 | Began from existing uncommitted extraction/hash checkpoint, implemented migration/ingestion/retrieval/UI/evaluation changes, confirmed shared DB state read-only, and committed milestones `bc12211`, `8f68512`, `d8cc01d`, and `ed65605`. |
