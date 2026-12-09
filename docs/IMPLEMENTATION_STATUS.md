@@ -44,6 +44,7 @@
 
 - Added an offline retrieval metric calculator for Precision@K, Recall@K, and MRR plus a synthetic qrels template. The synthetic IDs are placeholders, not evaluation results.
 - Updated the root README with Windows setup, dry-run ingestion, explicit migration safety, API compatibility, evaluation, and verification limits.
+- Added [CHANGE_SUMMARY_AND_PRE_GITHUB_CHECKLIST.md](CHANGE_SUMMARY_AND_PRE_GITHUB_CHECKLIST.md) to explain the changes and list checks to complete before a GitHub push.
 
 ### Changed files by area
 
