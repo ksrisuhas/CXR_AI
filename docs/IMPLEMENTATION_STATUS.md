@@ -69,6 +69,7 @@ All commands below used `D:\CXR_AI\.venv\Scripts\python.exe`.
 | `uv lock --python D:\CXR_AI\.venv\Scripts\python.exe` and `uv lock --check --offline --python D:\CXR_AI\.venv\Scripts\python.exe` | PASS; lock updated and then verified with project interpreter. No packages installed. Registry access was approved for dependency resolution. |
 | `unity projects verify D:\CXR_AI\Unity --expect-editor 2022.3.62f3 --json` | PASS, 74 files scanned; 0 errors and 0 warnings |
 | `unity editors path 2022.3.62f3 --json` | BLOCKED: matching Editor version is not installed; no C# compilation or Unity UI test claimed |
+| Local Ollama and Docker checks | BLOCKED: the Ollama service at `127.0.0.1:11434` is not running; Docker Desktop's Linux engine is unavailable. No local PostgreSQL/pgvector CLI/server was found. No services were started. |
 | Read-only `inspect_database.py` against configured shared server | PASS after approved read-only network access; current user/database/schema are `postgres`/`postgres`/`public`; counts are 51 `knowledge_base`, 305 `knowledge_chunks`; no `documents` table or provenance columns. No migration or write was attempted. |
 
 ### Failures and blockers observed
@@ -76,6 +77,7 @@ All commands below used `D:\CXR_AI\.venv\Scripts\python.exe`.
 - An initial sandboxed read-only database connection was denied by local network policy. Approved read-only access then succeeded and confirmed the current counts above; no write was attempted.
 - `uv lock --offline` first failed because required registry metadata was not cached. With approval, `uv lock` resolved the lock using the project interpreter; it changed `uv.lock` only and installed no packages. `uv lock --check --offline` then passed.
 - The raw Editor flags were rejected because `unity.exe` here is a CLI wrapper, not the Editor binary. The supported project integrity check passed. The CLI confirms Unity 2022.3.62f3 is not installed, so editor compilation/UI testing remains blocked.
+- The Ollama CLI is installed but its local service is unreachable. Docker is installed but its engine is not running, and PostgreSQL client/server executables are absent. Real Ollama generation and isolated PostgreSQL migration tests therefore remain blocked; no local services were started.
 - The synthetic corrupt PDF and empty TXT cases correctly reported per-file failures in a dry run; valid files continued to process. The final test suite has no failing tests.
 
 The current live counts match the handover checkpoint. Counts alone do not prove row-by-row content preservation, so no migration should proceed without a verified backup and approved change window.
@@ -112,8 +114,8 @@ The current live counts match the handover checkpoint. Counts alone do not prove
 1. Completed: run the full offline test command, compilation, extraction/metadata checks, and dry-run CLI against only the synthetic `Backend/semantic_search_engine/test_data` folder.
 2. Completed: recheck README commands, source diff whitespace, Unity project integrity, migration behavior mocks, and current database tables/counts.
 3. Before any later shared-database change, obtain an administrator-verified backup and approved change window; repeat read-only inspection immediately before migration. Do not migrate or ingest the shared server without explicit authorization.
-4. Test migration and writes in a separately configured disposable PostgreSQL/pgvector database. Do not substitute the shared URL.
-5. Install/use the matching Unity Editor only when available, then compile and manually verify both windows against a local isolated backend and locally available Ollama.
+4. Start or provision an isolated disposable PostgreSQL/pgvector test environment, then test migration and writes there. Do not substitute the shared URL.
+5. Start local Ollama with the configured model and run end-to-end retrieval tests; install/use the matching Unity Editor only when available, then compile and manually verify both windows against a local isolated backend.
 6. Completed: create local commits for verified milestones. Ask before any GitHub remote change; do not push without that approval.
 
 ## Change log
