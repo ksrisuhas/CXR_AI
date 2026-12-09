@@ -19,10 +19,12 @@ class BaseLLMService:
         raise NotImplementedError
 
 class OllamaService(BaseLLMService):
-    def __init__(self, model_name: str, num_ctx: int = 8192, temperature: float = 0.2):
+    def __init__(self, model_name: str, num_ctx: int = 8192, temperature: float = 0.2, timeout: float = 60.0):
         self.model_name = model_name
         self.num_ctx = num_ctx
         self.temperature = temperature
+        self.timeout = timeout
+        self.client = ollama.Client(timeout=timeout)
 
     def generate(self, prompt: str, system_prompt: str = None) -> str:
         messages = []
@@ -36,7 +38,7 @@ class OllamaService(BaseLLMService):
             "content": prompt
         })
         
-        response = ollama.chat(
+        response = self.client.chat(
             model=self.model_name,
             messages=messages,
             options={
@@ -52,10 +54,11 @@ class LLMServiceFactory:
         provider = os.getenv("LLM_PROVIDER", "ollama").lower()
         model = os.getenv("LLM_MODEL", "llama3")
         temperature = float(os.getenv("LLM_TEMPERATURE", "0.2"))
+        timeout = float(os.getenv("LLM_TIMEOUT_SECONDS", "60"))
         
         if provider == "ollama":
             num_ctx = int(os.getenv("LLM_NUM_CTX", "8192"))
-            return OllamaService(model_name=model, num_ctx=num_ctx, temperature=temperature)
+            return OllamaService(model_name=model, num_ctx=num_ctx, temperature=temperature, timeout=timeout)
         else:
             raise ValueError(f"Unsupported local LLM provider: {provider} (only 'ollama' is supported)")
 

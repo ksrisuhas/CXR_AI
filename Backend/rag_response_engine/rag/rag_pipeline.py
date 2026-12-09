@@ -1,5 +1,8 @@
 import os
+import re
+import re
 import sys
+import ollama
 from dotenv import load_dotenv
 
 # Find and load the closest .env file climbing up from this directory
@@ -61,6 +64,26 @@ def truncate_context_to_budget(docs: list, max_tokens: int) -> tuple[list, int]:
             break
     return truncated_docs, current_tokens
 
+
+def validate_citation_labels(answer: str, retrieved_docs: list) -> str:
+    """Remove citation labels that were not assigned to retrieved evidence."""
+    allowed = set(re.findall(r"\[S\d+\]", "\n".join(retrieved_docs)))
+    return re.sub(
+        r"\[S\d+\]",
+        lambda match: match.group(0) if match.group(0) in allowed else "",
+        answer,
+    )
+
+
+def validate_citation_labels(answer: str, retrieved_docs: list) -> str:
+    """Remove citation labels that were not assigned to retrieved evidence."""
+    allowed = set(re.findall(r"\[S\d+\]", "\n".join(retrieved_docs)))
+    return re.sub(
+        r"\[S\d+\]",
+        lambda match: match.group(0) if match.group(0) in allowed else "",
+        answer,
+    )
+
 def run_rag(question, retrieved_docs=None):
     if retrieved_docs is None:
         if semantic_search is not None:
@@ -79,12 +102,18 @@ def run_rag(question, retrieved_docs=None):
             )
             retrieved_docs = []
 
+    if not retrieved_docs:
+        return {
+            "question": question,
+            "answer": "Information not found in the knowledge base.",
+            "status": "insufficient_evidence",
+        }
+
     # Get maximum context window size configured in environment
     num_ctx = int(os.getenv("LLM_NUM_CTX", "8192"))
     # Save a safety buffer (e.g. 1500 tokens) for prompts and generation output
     max_context_tokens = max(1000, num_ctx - 1500)
 
-    original_docs = list(retrieved_docs)
     truncated_docs, _ = truncate_context_to_budget(retrieved_docs, max_context_tokens)
 
     context = "\n\n".join(truncated_docs)
@@ -94,9 +123,19 @@ def run_rag(question, retrieved_docs=None):
         question
     )
     
-    answer = generate_response(prompt)
+    try:
+        answer = generate_response(prompt)
+    except (ollama.RequestError, ollama.ResponseError):
+        return {
+            "question": question,
+            "answer": "Knowledge sources were retrieved, but the local answer service is unavailable. Review the cited sources directly.",
+            "status": "answer_service_unavailable",
+        }
+    answer = validate_citation_labels(answer, truncated_docs)
+    answer = validate_citation_labels(answer, truncated_docs)
     
     return {
         "question":question,
-        "answer": answer
+        "answer": answer,
+        "status": "answered",
     }

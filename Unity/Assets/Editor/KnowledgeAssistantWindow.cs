@@ -17,6 +17,8 @@ public class KnowledgeAssistantWindow : EditorWindow
     private string codeSnippet = "";
     private string filePath;
     private const string API_URL = "http://127.0.0.1:8000/query";
+    private string saveStatus = "";
+    private bool isSending = false;
 
     [MenuItem("Tools/Knowledge Assistant")]
     public static void ShowWindow()
@@ -40,6 +42,11 @@ public class KnowledgeAssistantWindow : EditorWindow
             "Create and synchronize knowledge entries with the AI backend.",
             EditorStyles.wordWrappedMiniLabel
         );
+
+        if (!string.IsNullOrEmpty(saveStatus))
+        {
+            EditorGUILayout.HelpBox(saveStatus, isSending ? MessageType.Info : MessageType.None);
+        }
 
         GUILayout.Space(5);
 
@@ -81,6 +88,7 @@ public class KnowledgeAssistantWindow : EditorWindow
 
         GUILayout.Space(10);
 
+        EditorGUI.BeginDisabledGroup(isSending);
         if (GUILayout.Button(
             "Save Entry",
             GUILayout.Height(40)
@@ -88,6 +96,7 @@ public class KnowledgeAssistantWindow : EditorWindow
         {
             SaveEntry();
         }
+        EditorGUI.EndDisabledGroup();
     }
 
     // =========================================
@@ -95,6 +104,19 @@ public class KnowledgeAssistantWindow : EditorWindow
     // =========================================
     void SaveEntry()
     {
+        if (isSending)
+        {
+            saveStatus = "A backend save is already in progress.";
+            return;
+        }
+        if (string.IsNullOrWhiteSpace(entryTitle) || entryTitle.Trim().Length < 5 ||
+            string.IsNullOrWhiteSpace(category) || string.IsNullOrWhiteSpace(problem) ||
+            problem.Trim().Length < 10 || string.IsNullOrWhiteSpace(solution) ||
+            solution.Trim().Length < 20)
+        {
+            saveStatus = "Enter a category, a title of at least 5 characters, a problem of at least 10 characters, and a solution of at least 20 characters.";
+            return;
+        }
         List<Entry> entries = new List<Entry>();
 
         // LOAD EXISTING JSON
@@ -189,11 +211,6 @@ public class KnowledgeAssistantWindow : EditorWindow
                 true
             );
 
-        Debug.Log(
-            "SENDING ENTRY TO BACKEND:\n" +
-            json
-        );
-
         byte[] bodyRaw =
             Encoding.UTF8.GetBytes(json);
 
@@ -213,34 +230,36 @@ public class KnowledgeAssistantWindow : EditorWindow
             "Content-Type",
             "application/json"
         );
-
-        var operation =
-            request.SendWebRequest();
-
-        while (!operation.isDone)
+        request.timeout = 60;
+        isSending = true;
+        saveStatus = "Entry saved locally; synchronizing with backend...";
+        Repaint();
+        try
         {
-            await Task.Yield();
+            var operation = request.SendWebRequest();
+            while (!operation.isDone) await Task.Yield();
+
+            if (request.result == UnityWebRequest.Result.Success)
+            {
+                saveStatus = "Entry saved locally and synchronized with backend.";
+                Debug.Log("Backend entry saved successfully.");
+            }
+            else
+            {
+                saveStatus = "Entry saved locally, but backend synchronization failed. Check that the API is running and retry from the search window.";
+                Debug.LogError("Backend entry synchronization failed: HTTP " + request.responseCode + " (" + request.result + ").");
+            }
         }
-
-        if (request.result ==
-            UnityWebRequest.Result.Success)
+        catch (Exception exception)
         {
-            Debug.Log(
-                "Backend Entry Saved Successfully"
-            );
-
-            Debug.Log(
-                request.downloadHandler.text
-            );
+            saveStatus = "Entry saved locally, but backend synchronization failed. " + exception.GetType().Name;
+            Debug.LogError("Backend entry synchronization failed: " + exception.GetType().Name);
         }
-        else
+        finally
         {
-            Debug.LogError(
-                "BACKEND ERROR:\n" +
-                request.responseCode +
-                "\n" +
-                request.downloadHandler.text
-            );
+            isSending = false;
+            request.Dispose();
+            Repaint();
         }
     }
 

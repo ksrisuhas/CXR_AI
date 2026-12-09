@@ -11,6 +11,7 @@ public class KnowledgeSearchWindow : EditorWindow
     private string searchQuery = "";
     private Vector2 resultsScrollPosition;
     private List<Entry> searchResults = new List<Entry>();
+    private List<SourceCitation> searchSources = new List<SourceCitation>();
     private string ragQuestion = "";
     private string ragAnswer = "";
     // COLLAPSIBLE STATE
@@ -46,6 +47,7 @@ public class KnowledgeSearchWindow : EditorWindow
     private string backendStatus = "Connected";
     private string backendErrorMessage = "";
     private string lastSynced = "Never";
+    private string documentSearchStatus = "available";
     [MenuItem("Tools/Knowledge Search")]
     public static void ShowWindow()
     {
@@ -154,6 +156,13 @@ public class KnowledgeSearchWindow : EditorWindow
                 MessageType.Error
             );
         }
+        if (documentSearchStatus == "schema_migration_required")
+        {
+            EditorGUILayout.HelpBox(
+                "Document retrieval is disabled until the approved document registry migration is applied. Structured knowledge search remains available.",
+                MessageType.Info
+            );
+        }
         GUILayout.BeginHorizontal("box");
 
         GUILayout.BeginVertical();
@@ -195,6 +204,7 @@ public class KnowledgeSearchWindow : EditorWindow
             GUILayout.ExpandWidth(true)
         );
         GUILayout.Space(5);
+        EditorGUI.BeginDisabledGroup(isSearching);
         if (GUILayout.Button(
             "Search",
             GUILayout.Height(35),
@@ -203,6 +213,7 @@ public class KnowledgeSearchWindow : EditorWindow
         {
             SearchKnowledge();
         }
+        EditorGUI.EndDisabledGroup();
         GUILayout.Space(5);
         if (GUILayout.Button(
             "Clear",
@@ -216,6 +227,7 @@ public class KnowledgeSearchWindow : EditorWindow
             backendStatus = "Connected";
             ragQuestion = "";
             ragAnswer = "";
+            searchSources.Clear();
         }
 
         GUILayout.EndHorizontal();
@@ -302,6 +314,21 @@ public class KnowledgeSearchWindow : EditorWindow
                 EditorStyles.wordWrappedLabel
             );
 
+            if (searchSources.Count > 0)
+            {
+                GUILayout.Space(8);
+                GUILayout.Label("Sources", EditorStyles.boldLabel);
+                foreach (var source in searchSources)
+                {
+                    string location = source.source_type == "document"
+                        ? (source.file_name ?? source.title) + (source.page_number > 0 ? " · page " + source.page_number : "")
+                        : "Structured knowledge · " + source.title;
+                    GUILayout.Label("[S" + source.rank + "] " + location, EditorStyles.boldLabel);
+                    if (!string.IsNullOrEmpty(source.excerpt))
+                        GUILayout.Label(source.excerpt, EditorStyles.wordWrappedMiniLabel);
+                }
+            }
+
             GUILayout.EndVertical();
 
             GUILayout.Space(10);
@@ -339,7 +366,9 @@ public class KnowledgeSearchWindow : EditorWindow
         if (searchResults.Count == 0)
         {
             EditorGUILayout.HelpBox(
-                "No matching knowledge entries found.",
+                searchSources.Count > 0
+                    ? "No structured entries matched. Document or source evidence is listed above."
+                    : "No matching knowledge entries found.",
                 MessageType.Info
             );
         }
@@ -388,10 +417,6 @@ public class KnowledgeSearchWindow : EditorWindow
                 true
             );
 
-        Debug.Log(
-            "SEARCH REQUEST JSON:\n" +
-            json
-        );
     }
 
     async void SendSearchRequestToBackend()
@@ -442,24 +467,17 @@ public class KnowledgeSearchWindow : EditorWindow
             "application/json"
         );
 
-        var operation =
-            webRequest.SendWebRequest();
-
-        while (!operation.isDone)
+        webRequest.timeout = 75;
+        try
         {
-            await System.Threading.Tasks.Task.Yield();
-        }
+        var operation = webRequest.SendWebRequest();
+        while (!operation.isDone) await System.Threading.Tasks.Task.Yield();
 
         if (webRequest.result ==
             UnityWebRequest.Result.Success)
         {
             string responseJson =
                 webRequest.downloadHandler.text;
-
-            Debug.Log(
-                "BACKEND RESPONSE:\n" +
-                responseJson
-            );
 
             SearchResponse parsedResponse =
                 JsonUtility.FromJson<SearchResponse>(
@@ -476,6 +494,11 @@ public class KnowledgeSearchWindow : EditorWindow
                     searchResults.Add(result);
                 }
 
+                searchSources = parsedResponse.sources ?? new List<SourceCitation>();
+                documentSearchStatus = string.IsNullOrEmpty(parsedResponse.document_search_status)
+                    ? "available"
+                    : parsedResponse.document_search_status;
+
                 if (parsedResponse.rag_response != null)
                 {
                     ragQuestion =
@@ -486,8 +509,7 @@ public class KnowledgeSearchWindow : EditorWindow
                 }
                 backendStatus = "Connected";
 
-                lastSynced = "-";
-                    DateTime.Now.ToString("HH:mm:ss");
+                lastSynced = DateTime.Now.ToString("HH:mm:ss");
                 Repaint();
 
                 Debug.Log(
@@ -508,18 +530,41 @@ public class KnowledgeSearchWindow : EditorWindow
             );
             backendStatus = "Offline";
             backendErrorMessage =
-                "Unable to connect to AI Backend.";
+                "Search failed. Check the API, database migration status, and local Ollama service.";
         }
-        isSearching = false;
-        Repaint();
-        
+        }
+        catch (Exception exception)
+        {
+            backendStatus = "Offline";
+            backendErrorMessage = "Search failed: " + exception.GetType().Name;
+            Debug.LogError("Knowledge search failed: " + exception.GetType().Name);
+        }
+        finally
+        {
+            webRequest.Dispose();
+            isSearching = false;
+            Repaint();
+        }
     }
     // =========================================
     // SEARCH LOGIC
     // =========================================
     void SearchKnowledge()
     {
+        if (isSearching)
+        {
+            return;
+        }
         searchResults.Clear();
+        searchSources.Clear();
+        ragAnswer = "";
+        documentSearchStatus = "available";
+        if (string.IsNullOrWhiteSpace(searchQuery) || searchQuery.Trim().Length < 5)
+        {
+            backendErrorMessage = "Enter a search question with at least 5 characters.";
+            Repaint();
+            return;
+        }
 
         SendSearchRequestToBackend();
     }
@@ -996,7 +1041,7 @@ public class KnowledgeSearchWindow : EditorWindow
     }
     void ExportResults()
     {
-        if (searchResults.Count == 0)
+        if (searchResults.Count == 0 && searchSources.Count == 0)
         {
             Debug.Log("No search results to export");
             return;
@@ -1032,6 +1077,16 @@ public class KnowledgeSearchWindow : EditorWindow
                 $"Created: {entry.createdAt}"
             );
 
+            lines.Add("");
+        }
+
+        foreach (var source in searchSources)
+        {
+            string location = source.source_type == "document"
+                ? (source.file_name ?? source.title) + (source.page_number > 0 ? " page " + source.page_number : "")
+                : "Structured knowledge · " + source.title;
+            lines.Add("Source [S" + source.rank + "]: " + location);
+            lines.Add(source.excerpt ?? "");
             lines.Add("");
         }
 
@@ -1097,7 +1152,7 @@ public class KnowledgeSearchWindow : EditorWindow
 
     void ExportCSV()
     {
-        if (searchResults.Count == 0)
+        if (searchResults.Count == 0 && searchSources.Count == 0)
         {
             Debug.Log(
                 "No search results to export"
@@ -1123,14 +1178,27 @@ public class KnowledgeSearchWindow : EditorWindow
         foreach (var entry in searchResults)
         {
             string line =
-                $"\"{entry.title}\"," +
-                $"\"{entry.category}\"," +
-                $"\"{string.Join(",", entry.tags)}\"," +
-                $"\"{entry.problem}\"," +
-                $"\"{entry.solution}\"," +
-                $"\"{entry.createdAt}\"";
+                $"\"{Csv(entry.title)}\"," +
+                $"\"{Csv(entry.category)}\"," +
+                $"\"{Csv(string.Join(",", entry.tags ?? new List<string>()))}\"," +
+                $"\"{Csv(entry.problem)}\"," +
+                $"\"{Csv(entry.solution)}\"," +
+                $"\"{Csv(entry.createdAt)}\"";
 
             lines.Add(line);
+        }
+
+        if (searchSources.Count > 0)
+        {
+            lines.Add("");
+            lines.Add("Rank,SourceType,Title,FileName,Page,Excerpt");
+            foreach (var source in searchSources)
+            {
+                string line = source.rank + ",\"" + Csv(source.source_type) + "\",\"" +
+                    Csv(source.title) + "\",\"" + Csv(source.file_name) + "\"," +
+                    source.page_number + ",\"" + Csv(source.excerpt) + "\"";
+                lines.Add(line);
+            }
         }
 
         File.WriteAllLines(exportPath, lines);
@@ -1140,6 +1208,10 @@ public class KnowledgeSearchWindow : EditorWindow
         Debug.Log(
             $"CSV Exported: {exportPath}"
         );
+    }
+    string Csv(string value)
+    {
+        return (value ?? "").Replace("\"", "\"\"").Replace("\r", " ").Replace("\n", " ");
     }
     // =========================================
     // DATA MODEL
@@ -1215,6 +1287,7 @@ public class KnowledgeSearchWindow : EditorWindow
         public string question;
 
         public string answer;
+        public string status;
     }
     [System.Serializable]
     public class SearchResponse
@@ -1222,5 +1295,21 @@ public class KnowledgeSearchWindow : EditorWindow
         public List<Entry> results;
 
         public RAGResponse rag_response;
+
+        public List<SourceCitation> sources;
+        public string document_search_status;
+    }
+    [System.Serializable]
+    public class SourceCitation
+    {
+        public string source_id;
+        public string source_type;
+        public string title;
+        public string file_name;
+        public int page_number;
+        public int chunk_index;
+        public string excerpt;
+        public float distance;
+        public int rank;
     }
 }

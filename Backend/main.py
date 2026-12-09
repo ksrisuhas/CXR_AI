@@ -1,16 +1,27 @@
-from fastapi import FastAPI,Depends,HTTPException
+import os
+
+from fastapi import FastAPI, Depends, HTTPException
+from sqlalchemy.exc import ProgrammingError, SQLAlchemyError
 from Backend.models.kbEntry import Entry
-from Backend.database.connection import SessionLocal,engine,Base
+from Backend.database.connection import SessionLocal
 from Backend.models.kbEntry_db import Entry_Model
 from Backend.models.searchQuery import SearchQuery
 from sqlalchemy.orm import Session
 from sqlalchemy.exc import IntegrityError
 from Backend.semantic_search_engine.app.embedder import generate_embedding
 from Backend.models.response import EntryResponse, SearchResponse
+from Backend.semantic_search_engine.app.models import DocumentRecord, KnowledgeChunk
+from Backend.rag_response_engine.rag.retrieval import fuse_candidates
 from Backend.rag_response_engine.rag.rag_pipeline import run_rag
 
 app = FastAPI()
-Base.metadata.create_all(bind = engine)
+# Schema setup is deliberately explicit. Importing the API must never migrate
+# or create objects on the shared PostgreSQL server.
+# pgvector cosine distance is in [0, 2], with lower values more similar.
+# This provisional default should be calibrated with labelled queries.
+MAX_COSINE_DISTANCE = float(os.getenv("RETRIEVAL_MAX_COSINE_DISTANCE", "1.0"))
+if not 0.0 <= MAX_COSINE_DISTANCE <= 2.0:
+    raise ValueError("RETRIEVAL_MAX_COSINE_DISTANCE must be within [0, 2]")
 
 def db_con():
     db  = SessionLocal()
@@ -93,29 +104,75 @@ def delete_query(id:int , db: Session = Depends(db_con)):
 
 @app.post("/search",response_model=SearchResponse)
 def sem_search(search_query: SearchQuery, db:Session = Depends(db_con)):
-    query_embedding = generate_embedding(search_query.query)
-    results = db.query(
-        Entry_Model,
-        (Entry_Model.embedding.cosine_distance(query_embedding)).label('similarity')
-    ).order_by('similarity').limit(2)
+    try:
+        query_embedding = generate_embedding(search_query.query)
+        structured_rows = []
+        document_rows = []
+        document_search_status = "available"
 
-    retrieved_entries = []
-    retrieved_docs = []
+        if search_query.source_scope in ("all", "structured"):
+            retrieved_structured_rows = db.query(
+                Entry_Model,
+                Entry_Model.embedding.cosine_distance(query_embedding).label("distance"),
+            ).filter(Entry_Model.embedding.is_not(None)).order_by("distance").limit(search_query.top_k).all()
+            structured_rows = [row for row in retrieved_structured_rows if float(row[1]) <= MAX_COSINE_DISTANCE]
 
-    for entry, _similarity in results:
-        retrieved_entries.append(entry)
-        retrieved_docs.append(
-            f"Title: {entry.title}\n"
-            f"Category: {entry.category}\n"
-            f"Problem: {entry.problem}\n"
-            f"Solution: {entry.solution}\n"
-            f"Code Snippet: {entry.codeSnippet or ''}\n"
-            f"Tags: {', '.join(entry.tags or [])}"
-        )
+        if search_query.source_scope in ("all", "documents"):
+            try:
+                document_rows = db.query(
+                    KnowledgeChunk,
+                    DocumentRecord,
+                    KnowledgeChunk.embedding.cosine_distance(query_embedding).label("distance"),
+                ).join(DocumentRecord, KnowledgeChunk.document_id == DocumentRecord.id)
+                document_rows = document_rows.filter(
+                    KnowledgeChunk.embedding.is_not(None),
+                    KnowledgeChunk.document_id.is_not(None),
+                ).order_by("distance").limit(search_query.top_k).all()
+                document_rows = [row for row in document_rows if float(row[2]) <= MAX_COSINE_DISTANCE]
+            except ProgrammingError:
+                # Before the approved registry migration, keep the existing
+                # structured search path working and identify the missing feature.
+                db.rollback()
+                document_search_status = "schema_migration_required"
 
-    rag_response = run_rag(search_query.query, retrieved_docs)
+        candidates = []
+        retrieved_entries = []
+        for rank, (entry, distance) in enumerate(structured_rows, start=1):
+            if len(retrieved_entries) < 2:
+                retrieved_entries.append(entry)
+            excerpt = (
+                f"Problem: {entry.problem}\nSolution: {entry.solution}\n"
+                f"Code: {entry.codeSnippet or ''}\nTags: {', '.join(entry.tags or [])}"
+            )
+            candidates.append({
+                "source_id": f"structured:{entry.id}", "source_type": "structured",
+                "title": entry.title, "file_name": None, "page_number": None,
+                "chunk_index": None, "excerpt": excerpt[:1600],
+                "distance": float(distance), "source_rank": rank,
+            })
 
-    return {
-        "results": retrieved_entries,
-        "rag_response": rag_response,
-    }
+        for rank, (chunk, document, distance) in enumerate(document_rows, start=1):
+            candidates.append({
+                "source_id": f"document:{document.id}:{chunk.chunk_index}",
+                "source_type": "document", "title": document.file_name,
+                "file_name": document.file_name, "page_number": chunk.page_number,
+                "chunk_index": chunk.chunk_index, "excerpt": (chunk.content or "")[:1600],
+                "distance": float(distance), "source_rank": rank,
+            })
+
+        # Reciprocal rank fusion avoids treating cosine distances from separate
+        # corpora as if their score scales were calibrated against each other.
+        sources, contexts = fuse_candidates(candidates, search_query.top_k)
+
+        rag_response = run_rag(search_query.query, contexts)
+        return {
+            "results": retrieved_entries,
+            "rag_response": rag_response,
+            "sources": sources,
+            "document_search_status": document_search_status,
+        }
+    except SQLAlchemyError as error:
+        db.rollback()
+        raise HTTPException(status_code=503, detail="Knowledge database is unavailable or needs the approved schema migration") from error
+    except (ConnectionError, TimeoutError) as error:
+        raise HTTPException(status_code=503, detail="Local answer service is unavailable") from error

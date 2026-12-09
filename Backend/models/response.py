@@ -1,5 +1,6 @@
 from pydantic import BaseModel, Field
-from typing import List
+from typing import List, Optional
+from typing import Literal
 
 
 class EntryResponse(BaseModel):
@@ -48,6 +49,19 @@ class RAGResponse(BaseModel):
     question: str = Field(...)
 
     answer: str = Field(...)
+    status: str = Field(default="answered")
+
+
+class SourceCitation(BaseModel):
+    source_id: str
+    source_type: Literal["structured", "document"]
+    title: str = ""
+    file_name: Optional[str] = None
+    page_number: Optional[int] = None
+    chunk_index: Optional[int] = None
+    excerpt: str
+    distance: float
+    rank: int
 
     # sources_count: int = Field(..., ge=0)
 
@@ -59,3 +73,5 @@ class SearchResponse(BaseModel):
     results: List[EntryResponse] = Field(default_factory=list)
 
     rag_response: RAGResponse = Field(...)
+    sources: List[SourceCitation] = Field(default_factory=list)
+    document_search_status: str = Field(default="available")
