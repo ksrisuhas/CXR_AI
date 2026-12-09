@@ -1,0 +1,7 @@
+{
+  "controller_input_missing": ["structured:controller-action-map", "document:synthetic-input-guide:2"],
+  "android_permissions": ["document:synthetic-android-guide:4"],
+  "unity_frame_rate": ["structured:frame-rate-troubleshooting"],
+  "pdf_page_citation": ["document:synthetic-pdf:1"],
+  "unknown_quantum_history": []
+}

@@ -82,7 +82,7 @@ The Unity project includes an editor window for entering knowledge and sending i
 
 Before running the project, make sure you have:
 
-- Python 3.11+ (3.13 is recommended by the project config)
+- Python 3.13 or newer (the project config requires 3.13+)
 - PostgreSQL installed and running
 - pgvector extension enabled in your database
 - Ollama installed and running locally
@@ -279,5 +279,92 @@ This repository is a local AI-powered knowledge assistant that brings together:
 - semantic retrieval
 - grounded AI answers
 - Unity-based knowledge capture
+
+## Document ingestion and search
+
+The supported document formats are PDF, DOCX, TXT, and Markdown. PDF text is
+kept in page-bounded chunks for page citations. Other formats currently have
+document-level provenance because the text extractors do not provide stable
+page numbering. Scanned PDFs without an extractable text layer are reported
+as failed; OCR is not configured.
+
+From Windows PowerShell, use the existing project interpreter:
+
+```powershell
+D:\CXR_AI\.venv\Scripts\python.exe -m Backend.semantic_search_engine.app.ingest `
+  D:\approved\documents
+```
+
+This command is a dry run unless `--write` is passed. It recursively examines
+only the explicit paths provided, prints aggregate counts and filenames for
+failures, and never logs document text. It does not search the repository by
+default. Add `--chunk-size` and `--chunk-overlap` to adjust the current
+200/50-character defaults.
+
+Database writes need both the additive schema migration and an explicit
+`--write` ingestion run. The migration is not run by FastAPI startup. It adds
+`public.documents`, a unique SHA-256 hash, and nullable document provenance on
+`knowledge_chunks`; legacy rows remain untouched and unregistered. A changed
+file is retained as a distinct version, and exact-byte duplicates are skipped.
+Before running the migration or any write, use an isolated disposable
+PostgreSQL/pgvector database. The shared CXR Master migration, ingestion, and
+backup remain administrator-coordinated work; do not point these commands at
+that server without a verified backup and explicit authorization.
+
+Search accepts the existing `{"query": "..."}` request. Optional `top_k`
+(1–20) and `source_scope` (`all`, `structured`, or `documents`) fields are
+additive. The legacy structured `results` and `rag_response` fields remain;
+`sources` adds stable source IDs, source type, page/chunk metadata, excerpts,
+and cosine distance. Results from structured entries and registered document
+chunks are combined with reciprocal rank fusion, so separate cosine-distance
+distributions are not compared directly. `RETRIEVAL_MAX_COSINE_DISTANCE`
+defaults provisionally to `1.0`; pgvector cosine distance is lower-is-better.
+Calibrate this threshold on labelled project queries before treating it as a
+validated relevance boundary.
+
+RAG uses source labels such as `[S1]` and returns source metadata separately so
+the Unity window can show and export citations. With no evidence it returns
+`Information not found in the knowledge base.`. If local Ollama is unavailable,
+the response distinguishes that from insufficient evidence and the UI still
+shows retrieved sources. Citation labels that do not match retrieved evidence
+are removed. Before the registry migration, structured retrieval continues and
+the API reports that document retrieval needs the migration. The existing Knowledge Assistant form remains for
+structured knowledge, and the Knowledge Search window retains its search,
+filter, sort, entry display, and exports while adding citation evidence.
+
+## Safe local checks
+
+Run the offline unit tests and syntax compilation from the repository root:
+
+```powershell
+D:\CXR_AI\.venv\Scripts\python.exe -m unittest `
+  Backend.test_api_search `
+  Backend.semantic_search_engine.app.test_ingest `
+  Backend.semantic_search_engine.app.test_migration `
+  Backend.semantic_search_engine.app.test_semantic_search `
+  Backend.rag_response_engine.tests.test_grounding `
+  Backend.rag_response_engine.tests.test_retrieval `
+  scripts.test_evaluate_retrieval
+D:\CXR_AI\.venv\Scripts\python.exe -m compileall -q Backend scripts
+```
+
+The standalone extraction checks can also be run from
+`Backend/semantic_search_engine/app` with the same interpreter:
+`test_document_loader.py` and `test_document_metadata.py`. Do not use
+`test_search.py`, `test_db.py`, or the legacy ingestion script as offline
+tests; those can contact the configured database. See
+[`scripts/evaluation/README.md`](scripts/evaluation/README.md) for the
+labelled retrieval metric calculator. Its synthetic IDs are templates, not
+project performance evidence.
+
+## Current verification limits
+
+The shared database was rechecked read-only: 51 structured rows, 305 legacy
+chunks, and no document registry or provenance columns. No migration or
+database write was attempted. Unity project integrity checks passed, but the
+matching Unity Editor version is not installed here, so C# compilation and
+manual interaction remain unverified. End-to-end Ollama retrieval also remains
+unverified. Current verified commands and blockers are tracked in
+[`docs/IMPLEMENTATION_STATUS.md`](docs/IMPLEMENTATION_STATUS.md).
 
 It is a practical example of combining embeddings, vector search, and local LLM inference into a usable knowledge tool.
