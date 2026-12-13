@@ -9,8 +9,9 @@ from Backend.main import app, db_con
 
 
 class FakeQuery:
-    def __init__(self, rows):
+    def __init__(self, rows, error=None):
         self.rows = rows
+        self.error = error
 
     def filter(self, *_args):
         return self
@@ -25,6 +26,8 @@ class FakeQuery:
         return self
 
     def all(self):
+        if self.error:
+            raise self.error
         return self.rows
 
 
@@ -41,7 +44,12 @@ class FakeDatabase:
 
     def query(self, *entities):
         if self.missing_document_schema and getattr(entities[0], "__tablename__", "") == "knowledge_chunks":
-            raise ProgrammingError("document schema not migrated", {}, Exception("missing document_id"))
+            # Real SQLAlchemy queries are lazy: the missing-column error is
+            # raised by .all(), after query construction has returned.
+            error = ProgrammingError(
+                "document schema not migrated", {}, Exception("missing document_id")
+            )
+            return FakeQuery([], error=error)
         if len(entities) == 2 and getattr(entities[0], "__tablename__", "") == "knowledge_base":
             return FakeQuery([(self.structured, self.distance)])
         return FakeQuery([(self.chunk, self.document, self.distance)])
@@ -111,6 +119,28 @@ class SearchApiTests(unittest.TestCase):
         self.assertEqual(200, response.status_code)
         self.assertEqual(7, response.json()["results"][0]["id"])
         self.assertEqual("schema_migration_required", response.json()["document_search_status"])
+
+    def test_documents_only_search_abstains_before_document_migration(self):
+        self.db = FakeDatabase(missing_document_schema=True)
+        with patch("Backend.main.generate_embedding", return_value=[0.0] * 384), patch(
+            "Backend.main.run_rag",
+            return_value={
+                "question": "What does the document say?",
+                "answer": "Information not found in the knowledge base.",
+                "status": "insufficient_evidence",
+            },
+        ) as run_rag:
+            response = self.client.post("/search", json={
+                "query": "What does the document say?", "source_scope": "documents",
+            })
+
+        self.assertEqual(200, response.status_code)
+        body = response.json()
+        self.assertEqual([], body["results"])
+        self.assertEqual([], body["sources"])
+        self.assertEqual("schema_migration_required", body["document_search_status"])
+        self.assertEqual("insufficient_evidence", body["rag_response"]["status"])
+        run_rag.assert_called_once_with("What does the document say?", [])
 
 
 if __name__ == "__main__":

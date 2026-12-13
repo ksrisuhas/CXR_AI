@@ -1,6 +1,6 @@
 # CXR AI implementation status
 
-**Updated:** 9 December 2026 (Asia/Calcutta)
+**Updated:** 13 December 2026 (Asia/Calcutta)
 **Branch/checkpoint:** `master`, base commit `90c20a0` (`Add XR knowledge CSV and import script`)
 **Scope:** Continue the existing CXR AI capstone. The shared CXR Master database and GitHub remote are not modified by this work.
 
@@ -8,9 +8,9 @@
 
 - Read the supplied `AGENTS.md` and `CXR_CODEX_HANDOVER.md` completely. Neither file is present in the repository root; the supplied copies were used.
 - Local `master` initially matched `origin/master` at `90c20a0`. The checkpoint work was already present but uncommitted: document loader/metadata/database inspection scripts and tests, sample files, and the semantic engine requirements update. These files were reviewed and preserved.
-- Interpreter used: `D:\CXR_AI\.venv\Scripts\python.exe`, Python 3.14.5. No environment was recreated and no global Python was used.
+- Interpreter used: `D:\CXR_AI\.venv\Scripts\python.exe`, Python 3.14.5. The originally specified adjacent path `D:\CXR_AI.venv\Scripts\python.exe` was absent; the user approved using the existing workspace `.venv`. No environment was recreated and no global Python was used.
 - Verified installed versions: FastAPI 0.136.1, SQLAlchemy 2.0.49, pgvector 0.4.2, sentence-transformers 5.5.0, pypdf 7.3.0, python-docx 1.2.0, httpx 0.28.1, Uvicorn 0.46.0, Ollama client 0.6.2. `pytest` is not installed; the tests use `unittest`.
-- Unity project version: 2022.3.62f3. The Unity CLI wrapper is available, but `unity editors path 2022.3.62f3` reports that this Editor version is not installed. Compilation and in-editor interactions have not been run.
+- Unity project version: 2022.3.62f3. The Editor is installed at `D:\2022.3.62f3\Editor\Unity.exe` and was opened on `MainScene` on 12 December. The CLI's editor lookup had reported it missing, so that check does not reflect the installed Editor path.
 - `.env` exists and is ignored. Its values were not read or recorded.
 
 ## Completed implementation
@@ -38,7 +38,7 @@
 - Added reciprocal rank fusion across independent result lists, source metadata/citations, page and chunk references, configurable cosine-distance filtering (`RETRIEVAL_MAX_COSINE_DISTANCE`, provisional default `1.0`, lower is more similar), and database-unavailable HTTP 503 handling.
 - RAG abstains without evidence, treats retrieved text as untrusted evidence, asks the local model to cite returned `[S#]` labels, strips labels that do not match retrieved evidence, and distinguishes local answer-service failure from no evidence.
 - Extended the existing Knowledge Search window to show and export citations, retain existing entry behavior, validate query length, report errors, and use a request timeout. Extended the existing Knowledge Assistant with backend validation/status, timeout handling, and non-sensitive logs while preserving the structured form and local JSON save.
-- Actual C# compilation, Unity UI use, live FastAPI/PostgreSQL search, and Ollama generation remain unverified.
+- User-provided Unity screenshots now verify the live structured-search/RAG path: backend connected, `/search` returned HTTP 200, two structured results appeared, citations were shown, and the document migration notice appeared. C# compilation logs were not captured. Document retrieval remains unavailable until the approved migration.
 
 ### Evaluation and documentation
 
@@ -64,24 +64,31 @@ All commands below used `D:\CXR_AI\.venv\Scripts\python.exe`.
 | `python test_document_metadata.py` from `Backend/semantic_search_engine/app` | PASS, 5/5 cases (four formats, identical-copy hash, modified-copy hash) |
 | `python -m unittest Backend.test_api_search Backend.semantic_search_engine.app.test_ingest Backend.semantic_search_engine.app.test_migration Backend.rag_response_engine.tests.test_grounding Backend.rag_response_engine.tests.test_retrieval` | PASS, 17 tests |
 | `python -m compileall -q Backend scripts` | PASS |
-| `python -m unittest Backend.test_api_search Backend.semantic_search_engine.app.test_ingest Backend.semantic_search_engine.app.test_migration Backend.semantic_search_engine.app.test_semantic_search Backend.rag_response_engine.tests.test_grounding Backend.rag_response_engine.tests.test_retrieval scripts.test_evaluate_retrieval` | PASS, 28 tests |
+| `python -m unittest Backend.test_api_search Backend.semantic_search_engine.app.test_ingest Backend.semantic_search_engine.app.test_migration Backend.semantic_search_engine.app.test_semantic_search Backend.rag_response_engine.tests.test_grounding Backend.rag_response_engine.tests.test_retrieval scripts.test_evaluate_retrieval` | PASS, 29 tests (2026-12-13; includes pre-migration documents-only abstention case) |
 | `python -m Backend.semantic_search_engine.app.ingest Backend\semantic_search_engine\test_data` | PASS dry-run: 4 discovered/processed, 5 chunks, 0 failed, no database writes |
 | Standalone loader/metadata scripts | PASS, extraction 4/4 and metadata/hash 5/5 |
 | `uv lock --python D:\CXR_AI\.venv\Scripts\python.exe` and `uv lock --check --offline --python D:\CXR_AI\.venv\Scripts\python.exe` | PASS; lock updated and then verified with project interpreter. No packages installed. Registry access was approved for dependency resolution. |
 | `unity projects verify D:\CXR_AI\Unity --expect-editor 2022.3.62f3 --json` | PASS, 74 files scanned; 0 errors and 0 warnings |
-| `unity editors path 2022.3.62f3 --json` | BLOCKED: matching Editor version is not installed; no C# compilation or Unity UI test claimed |
-| Local Ollama and Docker checks | BLOCKED: the Ollama service at `127.0.0.1:11434` is not running; Docker Desktop's Linux engine is unavailable. No local PostgreSQL/pgvector CLI/server was found. No services were started. |
+| `unity editors path 2022.3.62f3 --json` | Reported Editor missing; contradicted by the running Editor at `D:\2022.3.62f3\Editor\Unity.exe` |
+| Unity Editor UI check (2026-12-12) | Opened `MainScene` in 2022.3.62f3. Tools menu exposed Knowledge Assistant and Knowledge Search; both windows opened. Console showed zero errors/warnings before the search request. No entry was saved. |
+| Ollama check (2026-12-12) | User started Ollama; `GET /api/tags` succeeded and listed `llama3:latest`, `llama3.2:3b`, and `llama3.2:latest`. |
+| FastAPI local startup (2026-12-12) | Started with workspace `.venv`, bound only to `127.0.0.1:8000`. Import/startup performs no schema mutation. `GET /openapi.json` returned 200. |
+| Read-only `GET /query` (2026-12-12) | Returned HTTP 200 with 51 rows once; a later retry timed out while connecting to PostgreSQL. No row contents were printed. |
+| Structured `/search` (2026-12-12) | One read-only request returned HTTP 200, two structured results, three fused sources, and `rag_status=answered` after Ollama was running. |
+| Unity Knowledge Search (2026-12-13) | Earlier requests showed status 0 and 503; local lazy-query fallback was fixed and covered by delayed-query regression tests. Latest user screenshots verify backend connected, `GET /` and `POST /search` 200 OK, grounded structured results/citations, and the expected migration notice. No migration was run. |
+| Offline tests and dry run (2026-12-13) | Full suite PASS, 29 tests; compileall PASS; PDF/DOCX/TXT/Markdown extraction 4/4; metadata/hash checks 5/5; ingestion dry run 4 files / 5 chunks / 0 failures / 0 writes; Unity integrity 74 files / 0 errors / 0 warnings. |
 | Read-only `inspect_database.py` against configured shared server | PASS after approved read-only network access; current user/database/schema are `postgres`/`postgres`/`public`; counts are 51 `knowledge_base`, 305 `knowledge_chunks`; no `documents` table or provenance columns. No migration or write was attempted. |
 
 ### Failures and blockers observed
 
 - An initial sandboxed read-only database connection was denied by local network policy. Approved read-only access then succeeded and confirmed the current counts above; no write was attempted.
 - `uv lock --offline` first failed because required registry metadata was not cached. With approval, `uv lock` resolved the lock using the project interpreter; it changed `uv.lock` only and installed no packages. `uv lock --check --offline` then passed.
-- The raw Editor flags were rejected because `unity.exe` here is a CLI wrapper, not the Editor binary. The supported project integrity check passed. The CLI confirms Unity 2022.3.62f3 is not installed, so editor compilation/UI testing remains blocked.
-- The Ollama CLI is installed but its local service is unreachable. Docker is installed but its engine is not running, and PostgreSQL client/server executables are absent. Real Ollama generation and isolated PostgreSQL migration tests therefore remain blocked; no local services were started.
+- The raw Editor flags were rejected because `unity.exe` here is a CLI wrapper, not the Editor binary. The Editor is now open and both custom windows launch, but a C# compilation result was not captured.
+- Ollama was unavailable at the first check, then the user started it; a direct API request and the later Unity RAG request returned grounded answers. Docker's engine remains unavailable. PostgreSQL connectivity timed out intermittently during inspection, while the latest user-driven structured search returned HTTP 200. No live schema or data writes were attempted.
+- The Unity screenshot's earlier status 0 was a connectivity failure; a later screenshot shows HTTP 200 after the user checked the local server. A separate earlier 503 exposed a local lazy SQLAlchemy query fallback defect; the fix and both all-source/document-only fallback tests now pass.
 - The synthetic corrupt PDF and empty TXT cases correctly reported per-file failures in a dry run; valid files continued to process. The final test suite has no failing tests.
 
-The current live counts match the handover checkpoint. Counts alone do not prove row-by-row content preservation, so no migration should proceed without a verified backup and approved change window.
+The last successful read-only counts matched the handover checkpoint. Later PostgreSQL checks timed out, although the latest structured search succeeded; no newer table counts are claimed. Counts alone do not prove row-by-row content preservation; no migration should proceed without a verified backup and approved change window.
 
 ## Technical decisions and limitations
 
@@ -92,7 +99,7 @@ The current live counts match the handover checkpoint. Counts alone do not prove
 - The `1.0` cosine-distance limit is a provisional configuration value, not a measured relevance threshold. Calibrate it using the labelled evaluation workflow.
 - The CXR Master database was rechecked read-only and currently matches the handover counts. Counts alone do not prove row-by-row content preservation. No backup was made or verified; no shared database migration, insertion, update, delete, grant change, or service change was performed.
 - The Google Drive corpus is not available in this workspace. No confidential lab documents were uploaded or ingested.
-- No Unity compilation/UI test or Ollama/database end-to-end retrieval outcome is claimed.
+- User screenshots verify Unity Knowledge Search with a grounded structured answer, citations, and the migration-required banner. No Unity document search is claimed because the registry is absent. The Knowledge Assistant window was opened earlier, but a full save/sync workflow is not verified here.
 - No GitHub fetch, push, or other remote modification has been performed. Local commits are separate from GitHub and will be reviewed before creation.
 
 ## Review preparation
@@ -116,7 +123,7 @@ The current live counts match the handover checkpoint. Counts alone do not prove
 2. Completed: recheck README commands, source diff whitespace, Unity project integrity, migration behavior mocks, and current database tables/counts.
 3. Before any later shared-database change, obtain an administrator-verified backup and approved change window; repeat read-only inspection immediately before migration. Do not migrate or ingest the shared server without explicit authorization.
 4. Start or provision an isolated disposable PostgreSQL/pgvector test environment, then test migration and writes there. Do not substitute the shared URL.
-5. Start local Ollama with the configured model and run end-to-end retrieval tests; install/use the matching Unity Editor only when available, then compile and manually verify both windows against a local isolated backend.
+5. Completed partially on 2026-12-13: Ollama and FastAPI started; Unity Knowledge Search returned a grounded structured answer with citations. Next manually check Knowledge Assistant save/sync and existing Unity filters/exports. Document workflow and isolated PostgreSQL integration tests remain pending. Keep the shared database read-only until backup and migration approval are in place.
 6. Completed: create local commits for verified milestones. Ask before any GitHub remote change; do not push without that approval.
 
 ## Change log

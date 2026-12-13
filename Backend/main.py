@@ -119,20 +119,20 @@ def sem_search(search_query: SearchQuery, db:Session = Depends(db_con)):
 
         if search_query.source_scope in ("all", "documents"):
             try:
-                document_rows = db.query(
+                retrieved_document_rows = db.query(
                     KnowledgeChunk,
                     DocumentRecord,
                     KnowledgeChunk.embedding.cosine_distance(query_embedding).label("distance"),
-                ).join(DocumentRecord, KnowledgeChunk.document_id == DocumentRecord.id)
-                document_rows = document_rows.filter(
+                ).join(DocumentRecord, KnowledgeChunk.document_id == DocumentRecord.id).filter(
                     KnowledgeChunk.embedding.is_not(None),
                     KnowledgeChunk.document_id.is_not(None),
                 ).order_by("distance").limit(search_query.top_k).all()
-                document_rows = [row for row in document_rows if float(row[2]) <= MAX_COSINE_DISTANCE]
+                document_rows = [row for row in retrieved_document_rows if float(row[2]) <= MAX_COSINE_DISTANCE]
             except ProgrammingError:
                 # Before the approved registry migration, keep the existing
                 # structured search path working and identify the missing feature.
                 db.rollback()
+                document_rows = []
                 document_search_status = "schema_migration_required"
 
         candidates = []

@@ -180,11 +180,17 @@ LLM_NUM_CTX=8192
 
 ### 4. Prepare the database
 
-Create a PostgreSQL database and enable the pgvector extension:
+For local testing, create a disposable PostgreSQL database and enable the
+pgvector extension there:
 
 ```sql
 CREATE EXTENSION IF NOT EXISTS vector;
 ```
+
+Do not run setup SQL, the document registry migration, or ingestion against the
+shared CXR Master server without an administrator-verified backup, an approved
+change window, and explicit authorization. The document registry migration is
+separate and is never run automatically at backend startup.
 
 ### 5. Start Ollama and pull a model
 
@@ -200,7 +206,7 @@ ollama serve
 From the project root:
 
 ```bash
-uvicorn Backend.main:app --reload --host 0.0.0.0 --port 8000
+python -m uvicorn Backend.main:app --host 127.0.0.1 --port 8000
 ```
 
 The API will be available at:
@@ -361,10 +367,11 @@ project performance evidence.
 
 The shared database was rechecked read-only: 51 structured rows, 305 legacy
 chunks, and no document registry or provenance columns. No migration or
-database write was attempted. Unity project integrity checks passed, but the
-matching Unity Editor version is not installed here, so C# compilation and
-manual interaction remain unverified. End-to-end Ollama retrieval also remains
-unverified. Current verified commands and blockers are tracked in
+database write was attempted. Unity project integrity checks passed. The user
+also verified a live Unity Knowledge Search request and grounded RAG response;
+document retrieval remains disabled until the separately approved migration.
+The isolated PostgreSQL migration test and document-search workflow remain
+pending. Current verified commands and blockers are tracked in
 [`docs/IMPLEMENTATION_STATUS.md`](docs/IMPLEMENTATION_STATUS.md).
 
 It is a practical example of combining embeddings, vector search, and local LLM inference into a usable knowledge tool.
