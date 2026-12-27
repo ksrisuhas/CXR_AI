@@ -19,7 +19,7 @@ class BaseLLMService:
         raise NotImplementedError
 
 class OllamaService(BaseLLMService):
-    def __init__(self, model_name: str, num_ctx: int = 8192, temperature: float = 0.2, timeout: float = 60.0):
+    def __init__(self, model_name: str, num_ctx: int = 8192, temperature: float = 0.2, timeout: float = 240.0):
         self.model_name = model_name
         self.num_ctx = num_ctx
         self.temperature = temperature
@@ -54,7 +54,9 @@ class LLMServiceFactory:
         provider = os.getenv("LLM_PROVIDER", "ollama").lower()
         model = os.getenv("LLM_MODEL", "llama3")
         temperature = float(os.getenv("LLM_TEMPERATURE", "0.2"))
-        timeout = float(os.getenv("LLM_TIMEOUT_SECONDS", "60"))
+        # CPU-only model cold starts can take longer than a minute. Keep this
+        # configurable while allowing the default first request time to finish.
+        timeout = float(os.getenv("LLM_TIMEOUT_SECONDS", "240"))
         
         if provider == "ollama":
             num_ctx = int(os.getenv("LLM_NUM_CTX", "8192"))

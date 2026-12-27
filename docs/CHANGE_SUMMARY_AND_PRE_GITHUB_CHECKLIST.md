@@ -1,6 +1,6 @@
 # CXR AI change summary and pre-GitHub checklist
 
-**Prepared:** 13 December 2026
+**Prepared:** 27 December 2026
 **Project:** `D:\CXR_AI`
 **Branch:** `master`
 
@@ -12,7 +12,7 @@ Added a `documents` registry model and an explicit PostgreSQL migration command.
 
 The migration is additive, transactional, lock-bounded, and rerunnable. FastAPI no longer creates or changes tables when it starts. Existing structured rows and legacy chunks are left alone; legacy chunks remain unregistered.
 
-**Why it matters:** The database can identify the source and version of each ingested document, enforce exact-file deduplication, and attach citations to stable records. The schema is prepared locally, but it has **not** been applied to CXR Master.
+**Why it matters:** The approved migration was applied on 15 December. The registry now supports stable document identity, exact-file deduplication, and page/chunk citations.
 
 ### 2. Document extraction and ingestion
 
@@ -39,7 +39,7 @@ Kept both editor windows and their roles:
 - **Knowledge Assistant:** preserves the structured entry form and local JSON save, adds backend field validation, synchronization status, request timeout, and safer logs.
 - **Knowledge Search:** preserves search and entry display, adds source citations and excerpts, includes sources in exports, and reports document-migration and request errors.
 
-**Why it matters:** Developers can still add structured knowledge in the Assistant and retrieve it alongside document evidence in Search. Unity 2022.3.62f3 is installed and open. User-provided screenshots verify that Knowledge Search reached FastAPI, returned HTTP 200, displayed structured results and source citations, and clearly indicated that document retrieval awaits migration. The document workflow itself remains unverified because that schema is not present.
+**Why it matters:** Developers can add structured knowledge in the Assistant and retrieve it alongside document evidence in Search. User screenshots verify pilot retrieval and page citations, plus a later Conversenow answer citing `Conversenow Milestone Plan.pdf`. Assistant save/sync and exhaustive filter/sort/export coverage still need a manual pass.
 
 ### 5. Tests, setup, and evaluation
 
@@ -49,35 +49,47 @@ Added offline tests for API compatibility, ingestion deduplication/rollback, mig
 
 ## Verification completed
 
-- Offline automated suite: **29 passed** (including delayed SQLAlchemy error handling before migration and document-only abstention).
+- Offline automated suite: **44 passed** on 27 December (including API retrieval, ingestion transaction, migration, grounding, and evaluation tests).
 - Extraction: **4/4** sample formats passed.
 - Metadata/hash: **5/5** cases passed.
 - Dry-run ingestion: four sample files discovered and processed into five chunks; zero failures and zero database writes.
 - Python syntax compilation: passed.
 - Unity project integrity: 74 files scanned, zero errors and zero warnings.
-- User-verified local runtime: `GET /` and `POST /search` both returned HTTP 200; Unity displayed the answer and citations. Document retrieval correctly displayed the migration-required notice.
-- Read-only shared database inspection: `knowledge_base` = 51 rows, `knowledge_chunks` = 305 rows, no `documents` table or document provenance columns. No live database write or migration was performed.
+- User-verified Unity runtime before migration: structured `POST /search` returned HTTP 200, with answer, citations, and the migration-required notice.
+- The approved live migration was applied on 15 December after the administrator verified a backup restore. Post-check: `public.documents` exists with 0 rows; nullable provenance columns exist; `knowledge_base` remains at 51 rows and `knowledge_chunks` at 305, with 0 registered legacy chunks.
+- A post-migration read-only document-scoped API check returned HTTP 200 with `document_search_status=available`, no sources, and `insufficient_evidence`, as expected for an empty registry.
+- On 25 December, the approved pilot document was ingested transactionally; duplicate-hash prevention and document retrieval passed.
+- On 27 December, 20 unique supported project documents from 11 folders were staged and ingested; two identical archive copies were skipped. Final reported counts are 21 documents, 1,718 total chunks (1,413 registered plus 305 legacy), and 51 structured rows.
+- Unity screenshots verify the pilot citation on page 3 and the Conversenow answer with source citations. The unrelated bonsai query correctly abstained and displayed no supporting sources.
+- A 27 December regression rerun found a fake-row compatibility issue in retrieval fallback. It was corrected, and the 44-test offline suite now passes.
 
 The exact interpreter was `D:\CXR_AI\.venv\Scripts\python.exe` (Python 3.14.5). See [IMPLEMENTATION_STATUS.md](IMPLEMENTATION_STATUS.md) for commands and detailed outcomes.
 
 ## What still needs verification before a GitHub push
 
-1. **Review the local commits and diff.** `master` is seven commits ahead of the locally recorded `origin/master`, and the current working tree also has uncommitted fixes and documentation updates. Review both before creating the GitHub commit. The remote tracking reference has not been refreshed from GitHub, so check the current remote before pushing.
+1. **Review the pushed commits and current diff.** The user pushed implementation commit `9762565` and its preceding commits to `origin/master`. The post-migration updates to this status, checklist, and README are currently uncommitted; review and commit them before a later push. Fetch the remote before that future push.
 2. **Inspect repository contents for sensitive files.** `.env` and `.venv` are ignored and were not staged. Confirm there are no credentials, laboratory documents, database exports/backups, Unity caches, or local evaluation outputs in the commits. The committed `test_data` files are synthetic extraction fixtures.
 3. **Run integration tests against an isolated PostgreSQL/pgvector database.** Verify migration twice, preserve the pre-migration row, ingest the same file and renamed copy only once, retain a modified version, check page/chunk provenance, and force a transaction failure. Do not point the test URL at CXR Master.
 4. **Verify old-schema and migrated API behavior.** Check structured search before migration, mixed and document-only retrieval after migration, no-evidence abstention, citation IDs/pages, and service/database error responses.
 5. **Verify Ollama grounding.** Run with the configured local model, test a supported question, an unknown question, and retrieved text containing misleading instructions. Confirm citations point to returned sources and the distance cutoff is useful on labelled queries.
-6. **Finish Unity manual checks.** User verified Knowledge Search, structured results, RAG response, citations, and migration-required status. Still check Knowledge Assistant save/sync, export contents, filter/sort, empty results, and connection failure in Unity 2022.3.62f3. Document citations await an isolated migrated database.
+6. **Finish Unity manual checks.** Document citations and unrelated-query abstention are verified from screenshots. Check Knowledge Assistant save/sync, export contents, each filter/sort option, empty results, and connection failure in Unity 2022.3.62f3. Use a safe approved test destination for writes.
 7. **Run a labelled evaluation.** Replace synthetic qrels IDs with reviewed IDs from an authorized evaluation corpus, run the evaluator, and retain only approved non-confidential results.
 8. **Before pushing, refresh and inspect the remote.** Check for new commits on `origin/master`, reconcile them without rewriting history, run the final tests on the resulting tree, and verify the staged commit range and contents.
 
-No GitHub fetch, push, or other remote modification has been performed. Ask for approval before pushing.
+The user pushed the implementation commits to GitHub. The assistant did not push. Post-migration documentation updates remain local and uncommitted.
 
 ## Current external dependencies
 
-- The shared database currently has no document registry. A verified backup, administrator coordination, an approved change window, and explicit approval are still required before any migration or ingestion there.
-- Docker’s local Linux engine is unavailable, so real pgvector migration/write tests remain pending. Ollama and Unity 2022.3.62f3 are available; the user verified a live structured-search/RAG request in Unity. The shared database schema is not migrated, and the authorized document corpus is unavailable.
-- The authorized project document corpus is not available in this workspace. No confidential documents were uploaded or ingested.
+- The shared migration and project-document ingestion were completed in their approved change windows. Latest reported database state: 21 documents, 1,718 chunks (including 305 legacy chunks), and 51 structured entries.
+- Docker’s local Linux engine was unavailable during earlier checks, so isolated pgvector migration/write tests remain pending. The user verified structured and document RAG in Unity, including page citations and unrelated-query abstention.
+- A curated stage of 20 unique supported project documents across 11 folders is retained under the gitignored `local_documents` directory with its manifest. No project corpus document content was added to Git.
+
+## Remaining work
+
+- Run migration and ingestion integration tests against an isolated PostgreSQL/pgvector instance; Docker was unavailable during earlier checks. Current automated transaction coverage uses SQLite.
+- Build a reviewed, representative labelled evaluation set and report retrieval and citation metrics. The current small synthetic held-out set is preliminary (5/8 answerable queries retrieved).
+- Finish the Knowledge Assistant save/sync and Knowledge Search controls manual checks in Unity.
+- Review the current working-tree diff and sensitive-file staging, then commit. The user handles GitHub push.
 
 ## Local commits
 
@@ -88,3 +100,4 @@ No GitHub fetch, push, or other remote modification has been performed. Ask for 
 - `78d3561` — Record final implementation status
 - `6be6ac4` — Record unavailable local service dependencies
 - `c6e513e` — Add change summary and pre-GitHub checklist
+- `9762565` — Fix search fallback before document migration (pushed by user)

@@ -16,6 +16,9 @@ public class KnowledgeAssistantWindow : EditorWindow
     private string solution = "";
     private string codeSnippet = "";
     private string filePath;
+    private string pendingPath;
+    private Entry pendingEntry;
+    private bool pendingReadFailed;
     private const string API_URL = "http://127.0.0.1:8000/query";
     private string saveStatus = "";
     private bool isSending = false;
@@ -29,6 +32,24 @@ public class KnowledgeAssistantWindow : EditorWindow
     private void OnEnable()
     {
         filePath = Path.Combine(Application.dataPath, "knowledge.json");
+        pendingPath = Path.Combine(Directory.GetParent(Application.dataPath).FullName,
+            "Library", "CXR", "pending_knowledge.json");
+        try
+        {
+            if (File.Exists(pendingPath))
+            {
+                string json = File.ReadAllText(pendingPath);
+                if (!string.IsNullOrWhiteSpace(json))
+                    pendingEntry = JsonUtility.FromJson<Entry>(json);
+            }
+            if (pendingEntry != null)
+                saveStatus = "A locally saved entry is waiting for synchronization.";
+        }
+        catch (Exception exception)
+        {
+            pendingReadFailed = true;
+            saveStatus = "Could not read the pending entry. Review Library/CXR/pending_knowledge.json before saving. " + exception.GetType().Name;
+        }
     }
 
     private void OnGUI()
@@ -88,7 +109,7 @@ public class KnowledgeAssistantWindow : EditorWindow
 
         GUILayout.Space(10);
 
-        EditorGUI.BeginDisabledGroup(isSending);
+        EditorGUI.BeginDisabledGroup(isSending || pendingEntry != null || pendingReadFailed);
         if (GUILayout.Button(
             "Save Entry",
             GUILayout.Height(40)
@@ -97,6 +118,13 @@ public class KnowledgeAssistantWindow : EditorWindow
             SaveEntry();
         }
         EditorGUI.EndDisabledGroup();
+        if (pendingEntry != null)
+        {
+            EditorGUI.BeginDisabledGroup(isSending);
+            if (GUILayout.Button("Retry pending synchronization"))
+                RetryPending();
+            EditorGUI.EndDisabledGroup();
+        }
     }
 
     // =========================================
@@ -104,7 +132,7 @@ public class KnowledgeAssistantWindow : EditorWindow
     // =========================================
     void SaveEntry()
     {
-        if (isSending)
+        if (isSending || pendingEntry != null || pendingReadFailed)
         {
             saveStatus = "A backend save is already in progress.";
             return;
@@ -158,6 +186,18 @@ public class KnowledgeAssistantWindow : EditorWindow
         // SAVE FILE
         File.WriteAllText(filePath, newJson);
 
+        pendingEntry = newEntry;
+        try
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(pendingPath));
+            File.WriteAllText(pendingPath, JsonUtility.ToJson(pendingEntry));
+        }
+        catch (Exception exception)
+        {
+            saveStatus = "Entry saved locally, but the pending sync record could not be written. " + exception.GetType().Name;
+            return;
+        }
+
         // REFRESH UNITY
         AssetDatabase.Refresh();
 
@@ -173,6 +213,82 @@ public class KnowledgeAssistantWindow : EditorWindow
         tags = "";
         problem = "";
         solution = "";
+        codeSnippet = "";
+    }
+
+    void ClearPending()
+    {
+        File.WriteAllText(pendingPath, "");
+        pendingEntry = null;
+    }
+
+    bool MatchesPending(BackendEntry entry)
+    {
+        if (pendingEntry == null || entry == null)
+            return false;
+        bool same(string left, string right) => (left ?? "") == (right ?? "");
+        var localTags = new List<string>();
+        foreach (string tag in (pendingEntry.tags ?? "").Split(','))
+            if (!string.IsNullOrWhiteSpace(tag)) localTags.Add(tag.Trim());
+        var remoteTags = new List<string>();
+        foreach (string tag in entry.tags ?? new List<string>())
+            if (!string.IsNullOrWhiteSpace(tag)) remoteTags.Add(tag.Trim());
+        localTags.Sort(StringComparer.OrdinalIgnoreCase);
+        remoteTags.Sort(StringComparer.OrdinalIgnoreCase);
+        return same(pendingEntry.title, entry.title) && same(pendingEntry.category, entry.category)
+            && same(pendingEntry.problem, entry.problem) && same(pendingEntry.solution, entry.solution)
+            && same(pendingEntry.codeSnippet, entry.codeSnippet)
+            && string.Equals(string.Join(",", localTags), string.Join(",", remoteTags), StringComparison.OrdinalIgnoreCase);
+    }
+
+    async void RetryPending()
+    {
+        if (pendingEntry == null || isSending)
+            return;
+        isSending = true;
+        saveStatus = "Checking whether the backend already saved this entry...";
+        bool shouldSend = false;
+        using (var request = UnityWebRequest.Get(API_URL))
+        {
+            request.timeout = 60;
+            try
+            {
+                var operation = request.SendWebRequest();
+                while (!operation.isDone) await Task.Yield();
+                if (request.result != UnityWebRequest.Result.Success)
+                {
+                    saveStatus = "Could not check the backend. The pending entry was retained.";
+                    return;
+                }
+                WrapperBackend response = JsonUtility.FromJson<WrapperBackend>("{\"entries\":" + request.downloadHandler.text + "}");
+                if (response == null || response.entries == null)
+                {
+                    saveStatus = "Could not read backend entries. The pending entry was retained.";
+                    return;
+                }
+                foreach (BackendEntry entry in response.entries)
+                {
+                    if (MatchesPending(entry))
+                    {
+                        ClearPending();
+                        saveStatus = "The backend already contains this entry. Synchronization complete.";
+                        return;
+                    }
+                }
+                shouldSend = true;
+            }
+            catch (Exception exception)
+            {
+                saveStatus = "Could not check the backend. " + exception.GetType().Name;
+            }
+            finally
+            {
+                isSending = false;
+                Repaint();
+            }
+        }
+        if (shouldSend && pendingEntry != null)
+            SendEntryToBackend(pendingEntry);
     }
 
     async void SendEntryToBackend(
@@ -200,9 +316,10 @@ public class KnowledgeAssistantWindow : EditorWindow
         backendEntry.tags =
             new List<string>();
 
-        foreach (string tag in entry.tags.Split(','))
+        foreach (string tag in (entry.tags ?? "").Split(','))
         {
-            backendEntry.tags.Add(tag.Trim());
+            if (!string.IsNullOrWhiteSpace(tag))
+                backendEntry.tags.Add(tag.Trim());
         }
 
         string json =
@@ -241,12 +358,13 @@ public class KnowledgeAssistantWindow : EditorWindow
 
             if (request.result == UnityWebRequest.Result.Success)
             {
+                ClearPending();
                 saveStatus = "Entry saved locally and synchronized with backend.";
                 Debug.Log("Backend entry saved successfully.");
             }
             else
             {
-                saveStatus = "Entry saved locally, but backend synchronization failed. Check that the API is running and retry from the search window.";
+                saveStatus = "Entry saved locally, but backend synchronization failed. Retry from this window.";
                 Debug.LogError("Backend entry synchronization failed: HTTP " + request.responseCode + " (" + request.result + ").");
             }
         }
@@ -309,5 +427,11 @@ public class KnowledgeAssistantWindow : EditorWindow
     public class Wrapper
     {
         public List<Entry> entries;
+    }
+
+    [System.Serializable]
+    public class WrapperBackend
+    {
+        public List<BackendEntry> entries;
     }
 }

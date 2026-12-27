@@ -30,6 +30,7 @@ class RetrievalCompatibilityTests(unittest.TestCase):
         self.assertEqual(2, sum(source["source_type"] == "document" for source in sources))
         self.assertIn("[S1]", contexts[0])
         self.assertIn("Page: 4", contexts[0])
+        self.assertNotIn("document:3:2", contexts[0])
 
 
 if __name__ == "__main__":

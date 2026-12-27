@@ -1,4 +1,4 @@
-import os
+import re
 
 from fastapi import FastAPI, Depends, HTTPException
 from sqlalchemy.exc import ProgrammingError, SQLAlchemyError
@@ -7,10 +7,12 @@ from Backend.database.connection import SessionLocal
 from Backend.models.kbEntry_db import Entry_Model
 from Backend.models.searchQuery import SearchQuery
 from sqlalchemy.orm import Session
+from sqlalchemy import Text, cast, or_
 from sqlalchemy.exc import IntegrityError
 from Backend.semantic_search_engine.app.embedder import generate_embedding
 from Backend.models.response import EntryResponse, SearchResponse
 from Backend.semantic_search_engine.app.models import DocumentRecord, KnowledgeChunk
+from Backend.semantic_search_engine.app.retrieval_config import max_cosine_distance
 from Backend.rag_response_engine.rag.retrieval import fuse_candidates
 from Backend.rag_response_engine.rag.rag_pipeline import run_rag
 
@@ -19,9 +21,21 @@ app = FastAPI()
 # or create objects on the shared PostgreSQL server.
 # pgvector cosine distance is in [0, 2], with lower values more similar.
 # This provisional default should be calibrated with labelled queries.
-MAX_COSINE_DISTANCE = float(os.getenv("RETRIEVAL_MAX_COSINE_DISTANCE", "1.0"))
-if not 0.0 <= MAX_COSINE_DISTANCE <= 2.0:
-    raise ValueError("RETRIEVAL_MAX_COSINE_DISTANCE must be within [0, 2]")
+MAX_COSINE_DISTANCE = max_cosine_distance()
+LEXICAL_STOP_WORDS = {
+    "about", "after", "again", "being", "does", "from", "have", "how",
+    "into", "much", "what", "when", "where", "which", "with", "would",
+    "project", "system", "document", "documents", "report", "reports",
+}
+
+
+def lexical_search_terms(query):
+    """Return distinctive terms for a fallback when vector search has no hits."""
+    return sorted({
+        term.casefold()
+        for term in re.findall(r"[\w-]+", query)
+        if len(term) >= 5 and term.casefold() not in LEXICAL_STOP_WORDS
+    })
 
 def db_con():
     db  = SessionLocal()
@@ -29,6 +43,24 @@ def db_con():
         yield db
     finally:
         db.close()
+
+
+def structured_filter(field, value):
+    """Build a literal substring filter for an allowed structured field."""
+    column = getattr(Entry_Model, field)
+    if field == "tags":
+        column = cast(column, Text)
+    return column.icontains(value.strip(), autoescape=True)
+
+
+def sort_structured_entries(entries, order):
+    if order == "title":
+        return sorted(entries, key=lambda entry: (entry.title.casefold(), entry.id))
+    if order in ("newest", "oldest"):
+        # The existing table has no creation timestamp. ID order is the
+        # available approximation of insertion order.
+        return sorted(entries, key=lambda entry: entry.id, reverse=order == "newest")
+    return entries
 
 @app.get("/")
 def greet():
@@ -111,23 +143,80 @@ def sem_search(search_query: SearchQuery, db:Session = Depends(db_con)):
         document_search_status = "available"
 
         if search_query.source_scope in ("all", "structured"):
-            retrieved_structured_rows = db.query(
+            structured_query = db.query(
                 Entry_Model,
                 Entry_Model.embedding.cosine_distance(query_embedding).label("distance"),
-            ).filter(Entry_Model.embedding.is_not(None)).order_by("distance").limit(search_query.top_k).all()
+            ).filter(Entry_Model.embedding.is_not(None))
+            if search_query.filter_field:
+                structured_query = structured_query.filter(
+                    structured_filter(search_query.filter_field, search_query.filter_value)
+                )
+            retrieved_structured_rows = structured_query.order_by("distance").limit(search_query.top_k).all()
             structured_rows = [row for row in retrieved_structured_rows if float(row[1]) <= MAX_COSINE_DISTANCE]
 
         if search_query.source_scope in ("all", "documents"):
             try:
-                retrieved_document_rows = db.query(
+                distance = KnowledgeChunk.embedding.cosine_distance(query_embedding)
+                document_query = db.query(
                     KnowledgeChunk,
                     DocumentRecord,
-                    KnowledgeChunk.embedding.cosine_distance(query_embedding).label("distance"),
+                    distance.label("distance"),
                 ).join(DocumentRecord, KnowledgeChunk.document_id == DocumentRecord.id).filter(
                     KnowledgeChunk.embedding.is_not(None),
                     KnowledgeChunk.document_id.is_not(None),
+                )
+                semantic_document_rows = document_query.filter(
+                    distance <= MAX_COSINE_DISTANCE
                 ).order_by("distance").limit(search_query.top_k).all()
-                document_rows = [row for row in retrieved_document_rows if float(row[2]) <= MAX_COSINE_DISTANCE]
+                semantic_document_rows = [
+                    row for row in semantic_document_rows
+                    if float(row[2]) <= MAX_COSINE_DISTANCE
+                ]
+
+                terms = lexical_search_terms(search_query.query)
+                title_filters = [
+                    DocumentRecord.file_name.ilike(f"%{term}%")
+                    for term in terms
+                ]
+                title_document_rows = (
+                    document_query.filter(or_(*title_filters))
+                    .order_by("distance").limit(search_query.top_k).all()
+                    if title_filters else []
+                )
+                title_document_rows = [
+                    row for row in title_document_rows
+                    if any(term in (getattr(row[1], "file_name", "") or "").casefold() for term in terms)
+                ]
+
+                if title_document_rows:
+                    # An exact title term is strong evidence. Keep these rows
+                    # ahead of unrelated vector neighbors in the fused context.
+                    retrieved_document_rows = title_document_rows + semantic_document_rows
+                elif semantic_document_rows:
+                    retrieved_document_rows = semantic_document_rows
+                else:
+                    content_filters = [
+                        KnowledgeChunk.content.ilike(f"%{term}%")
+                        for term in terms
+                    ]
+                    retrieved_document_rows = (
+                        document_query.filter(or_(*content_filters))
+                        .order_by("distance").limit(search_query.top_k).all()
+                        if content_filters else []
+                    )
+                    retrieved_document_rows = [
+                        row for row in retrieved_document_rows
+                        if float(row[2]) <= MAX_COSINE_DISTANCE
+                    ]
+
+                seen_document_chunks = set()
+                document_rows = []
+                for row in retrieved_document_rows:
+                    chunk_key = getattr(row[0], "id", id(row[0]))
+                    if chunk_key not in seen_document_chunks:
+                        seen_document_chunks.add(chunk_key)
+                        document_rows.append(row)
+                document_rows = document_rows[:search_query.top_k]
             except ProgrammingError:
                 # Before the approved registry migration, keep the existing
                 # structured search path working and identify the missing feature.
@@ -136,10 +225,7 @@ def sem_search(search_query: SearchQuery, db:Session = Depends(db_con)):
                 document_search_status = "schema_migration_required"
 
         candidates = []
-        retrieved_entries = []
         for rank, (entry, distance) in enumerate(structured_rows, start=1):
-            if len(retrieved_entries) < 2:
-                retrieved_entries.append(entry)
             excerpt = (
                 f"Problem: {entry.problem}\nSolution: {entry.solution}\n"
                 f"Code: {entry.codeSnippet or ''}\nTags: {', '.join(entry.tags or [])}"
@@ -165,6 +251,13 @@ def sem_search(search_query: SearchQuery, db:Session = Depends(db_con)):
         sources, contexts = fuse_candidates(candidates, search_query.top_k)
 
         rag_response = run_rag(search_query.query, contexts)
+        retrieved_entries = sort_structured_entries(
+            [entry for entry, _ in structured_rows], search_query.result_sort
+        )
+        if rag_response.get("status") == "insufficient_evidence":
+            # Do not present unrelated nearest neighbours as supporting evidence.
+            retrieved_entries = []
+            sources = []
         return {
             "results": retrieved_entries,
             "rag_response": rag_response,

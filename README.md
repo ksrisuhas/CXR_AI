@@ -307,36 +307,58 @@ failures, and never logs document text. It does not search the repository by
 default. Add `--chunk-size` and `--chunk-overlap` to adjust the current
 200/50-character defaults.
 
-Database writes need both the additive schema migration and an explicit
-`--write` ingestion run. The migration is not run by FastAPI startup. It adds
+Database writes need the additive schema migration and an explicit `--write`
+ingestion run. The migration is not run by FastAPI startup. It adds
 `public.documents`, a unique SHA-256 hash, and nullable document provenance on
-`knowledge_chunks`; legacy rows remain untouched and unregistered. A changed
+`knowledge_chunks`; existing rows remain untouched and unregistered. A changed
 file is retained as a distinct version, and exact-byte duplicates are skipped.
-Before running the migration or any write, use an isolated disposable
-PostgreSQL/pgvector database. The shared CXR Master migration, ingestion, and
-backup remain administrator-coordinated work; do not point these commands at
-that server without a verified backup and explicit authorization.
+The CXR Master document registry migration was applied on 15 December 2026
+after an administrator-verified backup restore and explicit approval; the
+legacy counts were verified unchanged at migration time. The approved pilot
+was ingested on 25 December 2026. A later approved project batch added 20
+unique supported files from 11 project folders; byte-identical archive copies
+were skipped. The latest reported live counts are 21 registered documents,
+1,718 total chunks (1,413 registered document chunks plus 305 legacy chunks),
+and 51 structured rows. Keep future ingestion limited to user-authorized,
+reviewed source documents and use a verified backup/change window.
+Use an isolated disposable PostgreSQL/pgvector
+database for development and migration testing.
+
+The shared `knowledge_chunks.id` column has no automatic default. Ingestion
+allocates explicit IDs for that legacy schema inside the transaction. A primary
+key collision from a concurrent writer rolls the transaction back and can be
+retried after checking the registry.
 
 Search accepts the existing `{"query": "..."}` request. Optional `top_k`
 (1–20) and `source_scope` (`all`, `structured`, or `documents`) fields are
-additive. The legacy structured `results` and `rag_response` fields remain;
+additive. Structured entries can be filtered with `filter_field` and
+`filter_value`. `result_sort` accepts `relevance`, `newest`, `oldest` or
+`title`. ID based sorts order the retrieved structured matches by ID, which
+approximates insertion order. Document citations remain ranked by relevance.
+The legacy structured `results` and `rag_response` fields remain;
 `sources` adds stable source IDs, source type, page/chunk metadata, excerpts,
 and cosine distance. Results from structured entries and registered document
 chunks are combined with reciprocal rank fusion, so separate cosine-distance
 distributions are not compared directly. `RETRIEVAL_MAX_COSINE_DISTANCE`
-defaults provisionally to `1.0`; pgvector cosine distance is lower-is-better.
-Calibrate this threshold on labelled project queries before treating it as a
-validated relevance boundary.
+defaults provisionally to `0.45`; pgvector cosine distance is lower-is-better.
+The default was selected using synthetic development queries. The held-out set
+found relevant sources for 5 of 8 answerable queries and rejected all 5
+unrelated queries. Recalibrate on representative labelled project queries
+before relying on the cutoff.
 
 RAG uses source labels such as `[S1]` and returns source metadata separately so
 the Unity window can show and export citations. With no evidence it returns
 `Information not found in the knowledge base.`. If local Ollama is unavailable,
 the response distinguishes that from insufficient evidence and the UI still
 shows retrieved sources. Citation labels that do not match retrieved evidence
-are removed. Before the registry migration, structured retrieval continues and
+are removed. Uncited answers and explicit abstentions return
+`insufficient_evidence` and omit unrelated results and sources. Before the registry migration, structured retrieval continues and
 the API reports that document retrieval needs the migration. The existing Knowledge Assistant form remains for
 structured knowledge, and the Knowledge Search window retains its search,
 filter, sort, entry display, and exports while adding citation evidence.
+The source selector can restrict search to documents or structured knowledge.
+The structured field filter uses a separate text value. TXT and CSV exports
+prompt for a destination.
 
 ## Safe local checks
 
@@ -365,13 +387,14 @@ project performance evidence.
 
 ## Current verification limits
 
-The shared database was rechecked read-only: 51 structured rows, 305 legacy
-chunks, and no document registry or provenance columns. No migration or
-database write was attempted. Unity project integrity checks passed. The user
-also verified a live Unity Knowledge Search request and grounded RAG response;
-document retrieval remains disabled until the separately approved migration.
-The isolated PostgreSQL migration test and document-search workflow remain
-pending. Current verified commands and blockers are tracked in
+The approved migration initially left 51 structured rows and 305 legacy chunks.
+After the pilot and project-document batch, the latest reported counts are 21
+registered documents, 1,718 total chunks, and 51 structured rows. User
+screenshots verify document retrieval with PDF page citations and an unrelated
+query abstention in Unity. The offline suite passed 44 tests on 27 December.
+Isolated PostgreSQL/pgvector migration tests and the full Assistant save/sync
+and Search controls walkthrough remain pending.
+Current verified commands and blockers are tracked in
 [`docs/IMPLEMENTATION_STATUS.md`](docs/IMPLEMENTATION_STATUS.md).
 
 It is a practical example of combining embeddings, vector search, and local LLM inference into a usable knowledge tool.

@@ -1,8 +1,8 @@
 import os
 import re
-import re
 import sys
 import ollama
+import httpx
 from dotenv import load_dotenv
 
 # Find and load the closest .env file climbing up from this directory
@@ -67,17 +67,8 @@ def truncate_context_to_budget(docs: list, max_tokens: int) -> tuple[list, int]:
 
 def validate_citation_labels(answer: str, retrieved_docs: list) -> str:
     """Remove citation labels that were not assigned to retrieved evidence."""
-    allowed = set(re.findall(r"\[S\d+\]", "\n".join(retrieved_docs)))
-    return re.sub(
-        r"\[S\d+\]",
-        lambda match: match.group(0) if match.group(0) in allowed else "",
-        answer,
-    )
-
-
-def validate_citation_labels(answer: str, retrieved_docs: list) -> str:
-    """Remove citation labels that were not assigned to retrieved evidence."""
-    allowed = set(re.findall(r"\[S\d+\]", "\n".join(retrieved_docs)))
+    allowed = {match.group(1) for doc in retrieved_docs
+               if (match := re.match(r"\s*(\[S\d+\])", doc))}
     return re.sub(
         r"\[S\d+\]",
         lambda match: match.group(0) if match.group(0) in allowed else "",
@@ -88,10 +79,11 @@ def run_rag(question, retrieved_docs=None):
     if retrieved_docs is None:
         if semantic_search is not None:
             search_results = semantic_search(question)
-            retrieved_docs = [
+            raw_docs = [
                 result[0] if isinstance(result, (list, tuple)) else getattr(result, "content", str(result))
                 for result in search_results
             ]
+            retrieved_docs = [f"[S{i}] Evidence: {doc}" for i, doc in enumerate(raw_docs, 1)]
         else:
             import sys
             print(
@@ -102,12 +94,15 @@ def run_rag(question, retrieved_docs=None):
             )
             retrieved_docs = []
 
-    if not retrieved_docs:
+    def abstain():
         return {
             "question": question,
             "answer": "Information not found in the knowledge base.",
             "status": "insufficient_evidence",
         }
+
+    if not retrieved_docs:
+        return abstain()
 
     # Get maximum context window size configured in environment
     num_ctx = int(os.getenv("LLM_NUM_CTX", "8192"))
@@ -115,6 +110,8 @@ def run_rag(question, retrieved_docs=None):
     max_context_tokens = max(1000, num_ctx - 1500)
 
     truncated_docs, _ = truncate_context_to_budget(retrieved_docs, max_context_tokens)
+    if not truncated_docs:
+        return abstain()
 
     context = "\n\n".join(truncated_docs)
 
@@ -125,14 +122,17 @@ def run_rag(question, retrieved_docs=None):
     
     try:
         answer = generate_response(prompt)
-    except (ollama.RequestError, ollama.ResponseError):
+    except (ollama.RequestError, ollama.ResponseError, httpx.HTTPError):
         return {
             "question": question,
             "answer": "Knowledge sources were retrieved, but the local answer service is unavailable. Review the cited sources directly.",
             "status": "answer_service_unavailable",
         }
+    if answer.strip().casefold().startswith("information not found in the knowledge base"):
+        return abstain()
     answer = validate_citation_labels(answer, truncated_docs)
-    answer = validate_citation_labels(answer, truncated_docs)
+    if not re.search(r"\[S\d+\]", answer):
+        return abstain()
     
     return {
         "question":question,

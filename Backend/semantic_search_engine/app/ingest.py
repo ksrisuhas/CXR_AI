@@ -9,6 +9,7 @@ import argparse
 import math
 from pathlib import Path
 
+from sqlalchemy import func, select, text
 from sqlalchemy.exc import IntegrityError
 
 try:
@@ -59,6 +60,27 @@ def prepare_document(path, chunk_size=200, chunk_overlap=50):
     return metadata, chunks
 
 
+def allocate_chunk_ids(session, count):
+    """Support legacy PostgreSQL tables whose integer primary key has no default.
+
+    The primary key rejects concurrent allocations that collide. The enclosing
+    transaction rolls back on a collision, so the caller can retry safely.
+    """
+    if session.get_bind().dialect.name != "postgresql":
+        return None
+    has_default = session.execute(text("""
+        SELECT column_default IS NOT NULL OR is_identity = 'YES'
+        FROM information_schema.columns
+        WHERE table_schema = 'public' AND table_name = 'knowledge_chunks' AND column_name = 'id'
+    """)).scalar_one()
+    if has_default:
+        return None
+    last_id = session.execute(select(func.max(KnowledgeChunk.id))).scalar_one() or 0
+    if last_id + count > 2147483647:
+        raise ValueError("Legacy chunk ID range exhausted")
+    return range(last_id + 1, last_id + count + 1)
+
+
 def ingest_file(session, path, embedding_fn, chunk_size=200, chunk_overlap=50):
     """Register one document and all chunks in a single transaction."""
     try:
@@ -87,8 +109,10 @@ def ingest_file(session, path, embedding_fn, chunk_size=200, chunk_overlap=50):
         )
         session.add(document)
         session.flush()
+        chunk_ids = allocate_chunk_ids(session, len(chunks))
         for index, ((content, page_number), vector) in enumerate(zip(chunks, vectors)):
             session.add(KnowledgeChunk(
+                id=chunk_ids[index] if chunk_ids is not None else None,
                 content=content,
                 source=metadata["file_name"],
                 embedding=vector,

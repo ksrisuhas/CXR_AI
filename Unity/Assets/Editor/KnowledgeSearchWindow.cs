@@ -21,6 +21,12 @@ public class KnowledgeSearchWindow : EditorWindow
 
     // FILTER SYSTEM
     private int filterIndex = 0;
+    private string filterValue = "";
+    private int scopeIndex = 0;
+    private readonly string[] scopes = { "All sources", "Structured knowledge", "Documents" };
+    private readonly string[] scopeValues = { "all", "structured", "documents" };
+    private readonly string[] filterValues = { "", "title", "category", "tags", "problem", "solution" };
+    private readonly string[] sortValues = { "relevance", "newest", "oldest", "title" };
 
     private string[] filters =
     {
@@ -36,13 +42,24 @@ public class KnowledgeSearchWindow : EditorWindow
     private string[] sortOptions =
     {
     "Relevance",
-    "Newest",
-    "Oldest",
+    "Highest ID",
+    "Lowest ID",
     "Title"
     };
     private string filePath;
     private Vector2 mainScrollPosition;
     private GUIStyle richLabelStyle;
+    private GUIStyle windowTitleStyle;
+    private GUIStyle sectionHeadingStyle;
+    private GUIStyle labelStyle;
+    private GUIStyle bodyStyle;
+    private GUIStyle wrappedBodyStyle;
+    private GUIStyle textAreaStyle;
+    private GUIStyle sourceHeadingStyle;
+    private GUIStyle excerptStyle;
+    private GUIStyle searchFieldStyle;
+    private GUIStyle popupStyle;
+    private GUIStyle buttonStyle;
     private bool isSearching = false;
     private string backendStatus = "Connected";
     private string backendErrorMessage = "";
@@ -68,27 +85,79 @@ public class KnowledgeSearchWindow : EditorWindow
         );
     }
 
+    private void EnsureStyles()
+    {
+        if (richLabelStyle != null)
+            return;
+
+        windowTitleStyle = new GUIStyle(EditorStyles.boldLabel)
+        {
+            fontSize = 20
+        };
+        sectionHeadingStyle = new GUIStyle(EditorStyles.boldLabel)
+        {
+            fontSize = 18
+        };
+        labelStyle = new GUIStyle(EditorStyles.label)
+        {
+            fontSize = 15
+        };
+        bodyStyle = new GUIStyle(EditorStyles.label)
+        {
+            fontSize = 16
+        };
+        wrappedBodyStyle = new GUIStyle(EditorStyles.wordWrappedLabel)
+        {
+            fontSize = 16,
+            wordWrap = true
+        };
+        sourceHeadingStyle = new GUIStyle(EditorStyles.boldLabel)
+        {
+            fontSize = 16,
+            wordWrap = true
+        };
+        excerptStyle = new GUIStyle(EditorStyles.wordWrappedLabel)
+        {
+            fontSize = 15,
+            wordWrap = true
+        };
+        searchFieldStyle = new GUIStyle(EditorStyles.textField)
+        {
+            fontSize = 16
+        };
+        textAreaStyle = new GUIStyle(EditorStyles.textArea)
+        {
+            fontSize = 16,
+            wordWrap = true
+        };
+        popupStyle = new GUIStyle(EditorStyles.popup)
+        {
+            fontSize = 15
+        };
+        buttonStyle = new GUIStyle(GUI.skin.button)
+        {
+            fontSize = 15
+        };
+        richLabelStyle = new GUIStyle(EditorStyles.wordWrappedLabel)
+        {
+            richText = true,
+            wordWrap = true,
+            fontSize = 16
+        };
+    }
+
     private void OnGUI()
     {
+        EnsureStyles();
+
         mainScrollPosition =
             EditorGUILayout.BeginScrollView(
                 mainScrollPosition
             );
         GUILayout.Space(10);
-        // SAFE GUI STYLE INIT
-        if (richLabelStyle == null)
-        {
-            richLabelStyle =
-                new GUIStyle(EditorStyles.label);
-
-            richLabelStyle.richText = true;
-
-            richLabelStyle.wordWrap = true;
-        }
-
         GUILayout.Label(
             "Knowledge Search",
-            EditorStyles.boldLabel
+            windowTitleStyle
         );
 
         GUILayout.Space(10);
@@ -96,12 +165,13 @@ public class KnowledgeSearchWindow : EditorWindow
         // SEARCH FIELD
         GUILayout.Label(
             "Search",
-            EditorStyles.boldLabel
+            sectionHeadingStyle
         );
 
         searchQuery = EditorGUILayout.TextField(
             searchQuery,
-            GUILayout.Height(32),
+            searchFieldStyle,
+            GUILayout.Height(38),
             GUILayout.ExpandWidth(true)
         );
         GUILayout.Space(10);
@@ -129,13 +199,15 @@ public class KnowledgeSearchWindow : EditorWindow
 
         GUILayout.Label(
             $"Backend: {backendStatus}",
+            bodyStyle,
             GUILayout.Width(180)
         );
 
         GUILayout.FlexibleSpace();
 
         GUILayout.Label(
-            $"Last Sync: {lastSynced}"
+            $"Last Sync: {lastSynced}",
+            bodyStyle
         );
 
         GUILayout.EndHorizontal();
@@ -166,26 +238,41 @@ public class KnowledgeSearchWindow : EditorWindow
         GUILayout.BeginHorizontal("box");
 
         GUILayout.BeginVertical();
-        GUILayout.Label("Filter");
-        filterIndex =
-            EditorGUILayout.Popup(
-                filterIndex,
-                filters
-            );
+        GUILayout.Label("Sources", labelStyle);
+        scopeIndex = EditorGUILayout.Popup(scopeIndex, scopes, popupStyle);
         GUILayout.EndVertical();
 
         GUILayout.Space(20);
 
         GUILayout.BeginVertical();
-        GUILayout.Label("Sort");
+        GUILayout.Label("Structured field", labelStyle);
+        EditorGUI.BeginDisabledGroup(scopeIndex == 2);
+        filterIndex =
+            EditorGUILayout.Popup(
+                filterIndex,
+                filters,
+                popupStyle
+            );
+        EditorGUI.EndDisabledGroup();
+        GUILayout.EndVertical();
+
+        GUILayout.Space(20);
+
+        GUILayout.BeginVertical();
+        GUILayout.Label("Sort", labelStyle);
         sortIndex =
             EditorGUILayout.Popup(
                 sortIndex,
-                sortOptions
+                sortOptions,
+                popupStyle
             );
         GUILayout.EndVertical();
 
         GUILayout.EndHorizontal();
+        if (filterIndex > 0 && scopeIndex != 2)
+        {
+            filterValue = EditorGUILayout.TextField("Contains", filterValue, searchFieldStyle);
+        }
         GUILayout.Space(5);
 
         GUILayout.Box(
@@ -207,6 +294,7 @@ public class KnowledgeSearchWindow : EditorWindow
         EditorGUI.BeginDisabledGroup(isSearching);
         if (GUILayout.Button(
             "Search",
+            buttonStyle,
             GUILayout.Height(35),
             GUILayout.ExpandWidth(true)
         ))
@@ -217,11 +305,16 @@ public class KnowledgeSearchWindow : EditorWindow
         GUILayout.Space(5);
         if (GUILayout.Button(
             "Clear",
+            buttonStyle,
             GUILayout.Height(35),
             GUILayout.ExpandWidth(true)
         ))
         {
             searchQuery = "";
+            filterValue = "";
+            filterIndex = 0;
+            scopeIndex = 0;
+            sortIndex = 0;
             searchResults.Clear();
             backendErrorMessage = "";
             backendStatus = "Connected";
@@ -242,6 +335,7 @@ public class KnowledgeSearchWindow : EditorWindow
 
         if (GUILayout.Button(
             "Export TXT",
+            buttonStyle,
             GUILayout.Height(30),
             GUILayout.ExpandWidth(true)
         ))
@@ -251,6 +345,7 @@ public class KnowledgeSearchWindow : EditorWindow
 
         if (GUILayout.Button(
             "Export CSV",
+            buttonStyle,
             GUILayout.Height(30),
             GUILayout.ExpandWidth(true)
         ))
@@ -276,7 +371,7 @@ public class KnowledgeSearchWindow : EditorWindow
 
         GUILayout.Label(
             $"Knowledge Results ({searchResults.Count})",
-            EditorStyles.boldLabel
+            sectionHeadingStyle
         );
         GUILayout.Space(5);
 
@@ -297,35 +392,35 @@ public class KnowledgeSearchWindow : EditorWindow
 
             GUILayout.Label(
                 "RAG Response",
-                EditorStyles.boldLabel
+                sectionHeadingStyle
             );
 
             GUILayout.BeginVertical("box");
 
             GUILayout.Label(
                 $"Question: {ragQuestion}",
-                EditorStyles.boldLabel
+                sectionHeadingStyle
             );
 
             GUILayout.Space(5);
 
             GUILayout.Label(
                 ragAnswer,
-                EditorStyles.wordWrappedLabel
+                wrappedBodyStyle
             );
 
             if (searchSources.Count > 0)
             {
                 GUILayout.Space(8);
-                GUILayout.Label("Sources", EditorStyles.boldLabel);
+                GUILayout.Label("Sources", sectionHeadingStyle);
                 foreach (var source in searchSources)
                 {
                     string location = source.source_type == "document"
                         ? (source.file_name ?? source.title) + (source.page_number > 0 ? " · page " + source.page_number : "")
                         : "Structured knowledge · " + source.title;
-                    GUILayout.Label("[S" + source.rank + "] " + location, EditorStyles.boldLabel);
+                    GUILayout.Label("[S" + source.rank + "] " + location, sourceHeadingStyle);
                     if (!string.IsNullOrEmpty(source.excerpt))
-                        GUILayout.Label(source.excerpt, EditorStyles.wordWrappedMiniLabel);
+                        GUILayout.Label(source.excerpt, excerptStyle);
                 }
             }
 
@@ -346,7 +441,7 @@ public class KnowledgeSearchWindow : EditorWindow
 
             GUILayout.Label(
                 "Most Relevant Results",
-                EditorStyles.boldLabel
+                sectionHeadingStyle
             );
 
             GUILayout.Box(
@@ -405,6 +500,10 @@ public class KnowledgeSearchWindow : EditorWindow
 
         request.sort =
             sortOptions[sortIndex];
+        request.source_scope = scopeValues[scopeIndex];
+        request.filter_field = scopeIndex == 2 ? "" : filterValues[filterIndex];
+        request.filter_value = filterValue;
+        request.result_sort = sortValues[sortIndex];
 
         //request.timestamp =
         //    System.DateTime.Now.ToString(
@@ -434,6 +533,10 @@ public class KnowledgeSearchWindow : EditorWindow
 
         request.sort =
             sortOptions[sortIndex];
+        request.source_scope = scopeValues[scopeIndex];
+        request.filter_field = scopeIndex == 2 ? "" : filterValues[filterIndex];
+        request.filter_value = filterValue;
+        request.result_sort = sortValues[sortIndex];
 
         //request.timestamp =
         //    System.DateTime.Now.ToString(
@@ -467,7 +570,9 @@ public class KnowledgeSearchWindow : EditorWindow
             "application/json"
         );
 
-        webRequest.timeout = 75;
+        // The first semantic search can initialize the embedding model. Give
+        // that cold start enough time to finish before Unity cancels the request.
+        webRequest.timeout = 600;
         try
         {
         var operation = webRequest.SendWebRequest();
@@ -521,6 +626,15 @@ public class KnowledgeSearchWindow : EditorWindow
         }
         else
         {
+            string requestError = webRequest.error ?? "";
+            bool timedOut = requestError.IndexOf(
+                "timeout",
+                StringComparison.OrdinalIgnoreCase
+            ) >= 0 || requestError.IndexOf(
+                "timed out",
+                StringComparison.OrdinalIgnoreCase
+            ) >= 0;
+
             Debug.LogError(
                 "BACKEND ERROR:\n" +
                 "Status Code: " +
@@ -528,15 +642,25 @@ public class KnowledgeSearchWindow : EditorWindow
                 "\nResponse:\n" +
                 webRequest.downloadHandler.text
             );
-            backendStatus = "Offline";
-            backendErrorMessage =
-                "Search failed. Check the API, database migration status, and local Ollama service.";
+            backendStatus = timedOut ? "Warming up" : "Offline";
+            backendErrorMessage = timedOut
+                ? "The first search is taking longer while the local model warms up. Wait for it to finish, then try Search again."
+                : "Search failed. Check the API, database migration status, and local Ollama service.";
         }
         }
         catch (Exception exception)
         {
-            backendStatus = "Offline";
-            backendErrorMessage = "Search failed: " + exception.GetType().Name;
+            bool timedOut = exception.Message.IndexOf(
+                "timeout",
+                StringComparison.OrdinalIgnoreCase
+            ) >= 0 || exception.Message.IndexOf(
+                "timed out",
+                StringComparison.OrdinalIgnoreCase
+            ) >= 0;
+            backendStatus = timedOut ? "Warming up" : "Offline";
+            backendErrorMessage = timedOut
+                ? "The first search is taking longer while the local model warms up. Wait for it to finish, then try Search again."
+                : "Search failed: " + exception.GetType().Name;
             Debug.LogError("Knowledge search failed: " + exception.GetType().Name);
         }
         finally
@@ -565,6 +689,12 @@ public class KnowledgeSearchWindow : EditorWindow
             Repaint();
             return;
         }
+        if (scopeIndex != 2 && filterIndex > 0 && string.IsNullOrWhiteSpace(filterValue))
+        {
+            backendErrorMessage = "Enter text for the structured field filter.";
+            Repaint();
+            return;
+        }
 
         SendSearchRequestToBackend();
     }
@@ -590,7 +720,7 @@ public class KnowledgeSearchWindow : EditorWindow
             expanded ? "▼" : "▶";
 
         GUIStyle headerStyle =
-            new GUIStyle(EditorStyles.boldLabel);
+            new GUIStyle(sectionHeadingStyle);
 
         headerStyle.richText = true;
 
@@ -616,23 +746,25 @@ public class KnowledgeSearchWindow : EditorWindow
             // =====================================
             if (isEditing)
             {
-                GUILayout.Label("Title");
+                GUILayout.Label("Title", labelStyle);
                 entry.title = EditorGUILayout.TextField(
-                    entry.title
+                    entry.title,
+                    searchFieldStyle
                 );
 
-                GUILayout.Label("Category");
+                GUILayout.Label("Category", labelStyle);
                 entry.category = EditorGUILayout.TextField(
-                    entry.category
+                    entry.category,
+                    searchFieldStyle
                 );
 
-                GUILayout.Label("Tags");
+                GUILayout.Label("Tags", labelStyle);
 
                 string tagsString =
                     string.Join(",", entry.tags);
 
                 tagsString =
-                    EditorGUILayout.TextField(tagsString);
+                    EditorGUILayout.TextField(tagsString, searchFieldStyle);
 
                 entry.tags =
                     new List<string>(
@@ -643,7 +775,7 @@ public class KnowledgeSearchWindow : EditorWindow
                 float problemHeight =
                     Mathf.Max(
                         60,
-                        EditorStyles.textArea.CalcHeight(
+                        textAreaStyle.CalcHeight(
                             new GUIContent(entry.problem),
                             position.width - 40
                         )
@@ -652,27 +784,29 @@ public class KnowledgeSearchWindow : EditorWindow
                 float solutionHeight =
                     Mathf.Max(
                         60,
-                        EditorStyles.textArea.CalcHeight(
+                        textAreaStyle.CalcHeight(
                             new GUIContent(entry.solution),
                             position.width - 40
                         )
                     );
 
                 // PROBLEM FIELD
-                GUILayout.Label("Problem");
+                GUILayout.Label("Problem", labelStyle);
 
                 entry.problem =
                     EditorGUILayout.TextArea(
                         entry.problem,
+                        textAreaStyle,
                         GUILayout.Height(problemHeight)
                     );
 
                 // SOLUTION FIELD
-                GUILayout.Label("Solution");
+                GUILayout.Label("Solution", labelStyle);
 
                 entry.solution =
                     EditorGUILayout.TextArea(
                         entry.solution,
+                        textAreaStyle,
                         GUILayout.Height(solutionHeight)
                     );  
             }
@@ -688,7 +822,7 @@ public class KnowledgeSearchWindow : EditorWindow
                 );
 
                 // TAGS LABEL
-                GUILayout.Label("Tags");
+                GUILayout.Label("Tags", labelStyle);
 
                 // SPLIT TAGS
                 List<string> splitTags =
@@ -704,13 +838,15 @@ public class KnowledgeSearchWindow : EditorWindow
                     if (GUILayout.Button(
                         HighlightMatch(tag),
                         richLabelStyle,
-                        GUILayout.Height(25)
+                        GUILayout.Height(32)
                     ))
                     {
-                        searchQuery = tag;
+                        searchQuery = "Find entries tagged " + tag;
 
                         // TAG FILTER INDEX
-                        filterIndex = 4;
+                        filterIndex = 3;
+                        filterValue = tag;
+                        scopeIndex = 1;
 
                         SearchKnowledge();
 
@@ -734,7 +870,8 @@ public class KnowledgeSearchWindow : EditorWindow
             }
 
             GUILayout.Label(
-                $"Created: {entry.createdAt}"
+                $"Created: {entry.createdAt}",
+                labelStyle
             );
             
 
@@ -750,7 +887,7 @@ public class KnowledgeSearchWindow : EditorWindow
             // =========================
             if (!isEditing)
             {
-                if (GUILayout.Button("Edit"))
+                if (GUILayout.Button("Edit", buttonStyle))
                 {
                     currentlyEditingID = entry.id;
 
@@ -765,7 +902,7 @@ public class KnowledgeSearchWindow : EditorWindow
             // =========================
             if (isEditing)
             {
-                if (GUILayout.Button("Save Changes"))
+                if (GUILayout.Button("Save Changes", buttonStyle))
                 {
                     SaveEditedEntry(entry);
 
@@ -780,7 +917,7 @@ public class KnowledgeSearchWindow : EditorWindow
             // =========================
             // DELETE BUTTON
             // =========================
-            if (GUILayout.Button("Delete"))
+            if (GUILayout.Button("Delete", buttonStyle))
             {
                 DeleteEntry(entry.id);
             }
@@ -1047,12 +1184,6 @@ public class KnowledgeSearchWindow : EditorWindow
             return;
         }
 
-        string exportPath =
-            Path.Combine(
-                Application.dataPath,
-                "knowledge_export.txt"
-            );
-
         List<string> lines =
             new List<string>();
 
@@ -1090,64 +1221,25 @@ public class KnowledgeSearchWindow : EditorWindow
             lines.Add("");
         }
 
-        File.WriteAllLines(exportPath, lines);
-
-        AssetDatabase.Refresh();
-
-        Debug.Log(
-            $"Exported Results: {exportPath}"
-        );
+        SaveExport(lines, "txt");
     }
 
-    BackendEntry ConvertToBackendEntry(
-    Entry entry
-)
+    void SaveExport(List<string> lines, string extension)
     {
-        BackendEntry backendEntry =
-            new BackendEntry();
-
-
-        backendEntry.title =
-            entry.title;
-
-        backendEntry.category =
-            entry.category;
-
-        backendEntry.problem =
-            entry.problem;
-
-        backendEntry.solution =
-            entry.solution;
-
-        backendEntry.codeSnippet = "";
-
-        // CONVERT TAGS STRING → LIST
-        backendEntry.tags =
-            new List<string>();
-
-        backendEntry.tags =
-            new List<string>(entry.tags);
-
-        return backendEntry;
-    }
-
-    void GenerateBackendPayload(
-    Entry entry
-    )
-    {
-        BackendEntry backendEntry =
-            ConvertToBackendEntry(entry);
-
-        string json =
-            JsonUtility.ToJson(
-                backendEntry,
-                true
-            );
-
-        Debug.Log(
-            "BACKEND PAYLOAD:\n" +
-            json
-        );
+        string exportPath = EditorUtility.SaveFilePanel(
+            "Export knowledge", Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments),
+            "knowledge_export", extension);
+        if (string.IsNullOrEmpty(exportPath))
+            return;
+        try
+        {
+            File.WriteAllLines(exportPath, lines);
+            Debug.Log("Knowledge export completed.");
+        }
+        catch (Exception exception)
+        {
+            EditorUtility.DisplayDialog("Export failed", "Could not write the file. " + exception.GetType().Name, "OK");
+        }
     }
 
     void ExportCSV()
@@ -1161,53 +1253,30 @@ public class KnowledgeSearchWindow : EditorWindow
             return;
         }
 
-        string exportPath =
-            Path.Combine(
-                Application.dataPath,
-                "knowledge_export.csv"
-            );
-
         List<string> lines =
             new List<string>();
 
-        // CSV HEADER
-        lines.Add(
-            "Title,Category,Tags,Problem,Solution,CreatedAt"
-        );
+        lines.Add("RowType,Rank,Title,Category,Tags,Problem,Solution,Code,CreatedAt,SourceType,FileName,Page,Excerpt");
 
         foreach (var entry in searchResults)
         {
-            string line =
-                $"\"{Csv(entry.title)}\"," +
-                $"\"{Csv(entry.category)}\"," +
-                $"\"{Csv(string.Join(",", entry.tags ?? new List<string>()))}\"," +
-                $"\"{Csv(entry.problem)}\"," +
-                $"\"{Csv(entry.solution)}\"," +
-                $"\"{Csv(entry.createdAt)}\"";
-
-            lines.Add(line);
+            lines.Add(CsvRow("entry", "", entry.title, entry.category,
+                string.Join(",", entry.tags ?? new List<string>()), entry.problem,
+                entry.solution, entry.codeSnippet, entry.createdAt, "", "", "", ""));
         }
 
-        if (searchSources.Count > 0)
+        foreach (var source in searchSources)
         {
-            lines.Add("");
-            lines.Add("Rank,SourceType,Title,FileName,Page,Excerpt");
-            foreach (var source in searchSources)
-            {
-                string line = source.rank + ",\"" + Csv(source.source_type) + "\",\"" +
-                    Csv(source.title) + "\",\"" + Csv(source.file_name) + "\"," +
-                    source.page_number + ",\"" + Csv(source.excerpt) + "\"";
-                lines.Add(line);
-            }
+            lines.Add(CsvRow("source", source.rank.ToString(), source.title, "", "", "", "", "", "",
+                source.source_type, source.file_name,
+                source.page_number > 0 ? source.page_number.ToString() : "", source.excerpt));
         }
 
-        File.WriteAllLines(exportPath, lines);
-
-        AssetDatabase.Refresh();
-
-        Debug.Log(
-            $"CSV Exported: {exportPath}"
-        );
+        SaveExport(lines, "csv");
+    }
+    string CsvRow(params string[] values)
+    {
+        return string.Join(",", Array.ConvertAll(values, value => "\"" + Csv(value) + "\""));
     }
     string Csv(string value)
     {
@@ -1243,22 +1312,6 @@ public class KnowledgeSearchWindow : EditorWindow
     }
 
     [System.Serializable]
-    public class BackendEntry
-    {
-        public string title;
-
-        public string category;
-
-        public string problem;
-
-        public string solution;
-
-        public string codeSnippet;
-
-        public List<string> tags;
-    }
-
-    [System.Serializable]
     public class SearchRequest
     {
         public string query;
@@ -1266,6 +1319,10 @@ public class KnowledgeSearchWindow : EditorWindow
         public string filter;   
 
         public string sort;
+        public string source_scope;
+        public string filter_field;
+        public string filter_value;
+        public string result_sort;
 
         //public string timestamp;
     }

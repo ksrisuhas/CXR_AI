@@ -1,9 +1,10 @@
 import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from unittest.mock import patch
+from types import SimpleNamespace
+from unittest.mock import MagicMock, patch
 
-from .ingest import discover_documents, ingest_file, prepare_document, run
+from .ingest import allocate_chunk_ids, discover_documents, ingest_file, prepare_document, run
 from .document_loader import load_document, load_document_bytes
 from .models import DocumentRecord, KnowledgeChunk
 
@@ -33,6 +34,9 @@ class FakeSession:
     def query(self, _model):
         return FakeQuery(self.existing)
 
+    def get_bind(self):
+        return SimpleNamespace(dialect=SimpleNamespace(name='sqlite'))
+
     def add(self, item):
         self.added.append(item)
 
@@ -59,6 +63,28 @@ def fake_embedding(_content):
 
 
 class DocumentIngestionTests(unittest.TestCase):
+    def test_legacy_postgres_chunk_ids_are_allocated_only_without_a_default(self):
+        session = MagicMock()
+        session.get_bind.return_value.dialect.name = 'postgresql'
+        session.execute.return_value.scalar_one.side_effect = [False, 305]
+        self.assertEqual([306, 307], list(allocate_chunk_ids(session, 2)))
+        session.execute.return_value.scalar_one.side_effect = [True]
+        self.assertIsNone(allocate_chunk_ids(session, 2))
+
+    def test_legacy_chunk_id_overflow_stops_allocation(self):
+        session = MagicMock()
+        session.get_bind.return_value.dialect.name = 'postgresql'
+        session.execute.return_value.scalar_one.side_effect = [False, 2147483647]
+        with self.assertRaisesRegex(ValueError, 'range exhausted'):
+            allocate_chunk_ids(session, 1)
+
+    def test_ingestion_sets_allocated_legacy_ids(self):
+        session = FakeSession()
+        with patch('Backend.semantic_search_engine.app.ingest.allocate_chunk_ids', return_value=range(306, 400)):
+            _, count = ingest_file(session, DATA_PATH / 'sample.txt', fake_embedding)
+        chunks = [row for row in session.added if isinstance(row, KnowledgeChunk)]
+        self.assertEqual(list(range(306, 306 + count)), [row.id for row in chunks])
+
     def test_all_sample_formats_extract_and_keep_pdf_page(self):
         for extension in (".pdf", ".docx", ".txt", ".md"):
             with self.subTest(extension=extension):

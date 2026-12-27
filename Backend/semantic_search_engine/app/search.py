@@ -1,21 +1,19 @@
 """Metadata-aware vector search with a legacy-schema compatibility fallback."""
 
-import os
-
 from sqlalchemy import text
 from sqlalchemy.exc import ProgrammingError
 
 try:
     from .database import SessionLocal
     from .embedder import generate_embedding
+    from .retrieval_config import max_cosine_distance
 except ImportError:  # pragma: no cover - direct script compatibility
     from database import SessionLocal
     from embedder import generate_embedding
+    from retrieval_config import max_cosine_distance
 
 
-MAX_COSINE_DISTANCE = float(os.getenv("RETRIEVAL_MAX_COSINE_DISTANCE", "1.0"))
-if not 0.0 <= MAX_COSINE_DISTANCE <= 2.0:
-    raise ValueError("RETRIEVAL_MAX_COSINE_DISTANCE must be within [0, 2]")
+MAX_COSINE_DISTANCE = max_cosine_distance()
 
 
 def semantic_search(query, top_k=5):

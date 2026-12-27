@@ -19,8 +19,7 @@ def fuse_candidates(candidates, top_k):
         sources.append(item)
         page = item.get("page_number") or "unknown"
         contexts.append(
-            f"[S{rank}] Source: {item['source_id']}\n"
-            f"Title: {item['title']}\n"
+            f"[S{rank}] Title: {item['title']}\n"
             f"Page: {page}\n"
             f"Evidence: {item['excerpt']}"
         )
